@@ -1,0 +1,116 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum AuctionStatus {
+  draft
+  scheduled
+  live
+  closed
+  cancelled
+}
+
+model User {
+  id            Int      @id @default(autoincrement()) @db.UnsignedInt
+  telegramId    BigInt   @unique(map: "uq_users_telegram_id") @map("telegram_id")
+  username      String?  @db.VarChar(32)
+  firstName     String   @map("first_name") @db.VarChar(64)
+  hasStartedBot Boolean  @default(false) @map("has_started_bot")
+  createdAt     DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+
+  ledAuctions     Auction[] @relation("AuctionLeader")
+  createdAuctions Auction[] @relation("AuctionCreator")
+  bids            Bid[]
+
+  @@map("users")
+}
+
+model Auction {
+  id     Int           @id @default(autoincrement()) @db.UnsignedInt
+  status AuctionStatus @default(draft)
+  title  String        @db.VarChar(128)
+
+  properties    Json
+  stickerFileId String? @map("sticker_file_id") @db.VarChar(255)
+  detailsUrl    String? @map("details_url") @db.VarChar(512)
+
+  startPriceUsd   Decimal @map("start_price_usd") @db.Decimal(12, 2)
+  bidStepPct      Decimal @default(5) @map("bid_step_pct") @db.Decimal(5, 2)
+  currentPriceUsd Decimal @map("current_price_usd") @db.Decimal(12, 2)
+  leaderUserId    Int?    @map("leader_user_id") @db.UnsignedInt
+  leader          User?   @relation("AuctionLeader", fields: [leaderUserId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_auctions_leader")
+  bidCount        Int     @default(0) @map("bid_count") @db.UnsignedInt
+
+  /// Used to compute ends_at when a draft is published.
+  durationMinutes Int       @default(1440) @map("duration_minutes") @db.UnsignedInt
+  startsAt        DateTime? @map("starts_at") @db.DateTime(3)
+  endsAt          DateTime? @map("ends_at") @db.DateTime(3)
+  /// How many times anti-sniping pushed ends_at forward.
+  extensionCount  Int       @default(0) @map("extension_count") @db.UnsignedInt
+  publishedAt     DateTime? @map("published_at") @db.DateTime(3)
+  closedAt        DateTime? @map("closed_at") @db.DateTime(3)
+
+  // Group messages
+  chatId           BigInt? @map("chat_id")
+  stickerMessageId Int?    @map("sticker_message_id")
+  albumMessageIds  Json?   @map("album_message_ids")
+  controlMessageId Int?    @map("control_message_id")
+  /// Index of the photo the lot post currently shows (photo carousel).
+  shownImage       Int     @default(0) @map("shown_image") @db.UnsignedTinyInt
+  resultMessageId  Int?    @map("result_message_id")
+
+  /// Admin who created the lot via the wizard; null for lots inserted directly into the DB.
+  createdByUserId Int?     @map("created_by_user_id") @db.UnsignedInt
+  createdBy       User?    @relation("AuctionCreator", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_auctions_created_by")
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+
+  images AuctionImage[]
+  bids   Bid[]
+
+  @@index([status, startsAt], map: "ix_auctions_status_starts_at")
+  @@index([status, endsAt], map: "ix_auctions_status_ends_at")
+  @@map("auctions")
+}
+
+
+model AuctionImage {
+  id           Int     @id @default(autoincrement()) @db.UnsignedInt
+  auctionId    Int     @map("auction_id") @db.UnsignedInt
+  auction      Auction @relation(fields: [auctionId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_auction_images_auction")
+  position     Int     @db.UnsignedTinyInt
+  fileId       String? @map("file_id") @db.VarChar(255)
+  fileUniqueId String? @map("file_unique_id") @db.VarChar(64)
+  sourceUrl    String? @map("source_url") @db.VarChar(1024)
+
+  @@unique([auctionId, position], map: "uq_auction_images_position")
+  @@map("auction_images")
+}
+
+
+model Bid {
+  id              BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  auctionId       Int       @map("auction_id") @db.UnsignedInt
+  auction         Auction   @relation(fields: [auctionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_bids_auction")
+  userId          Int       @map("user_id") @db.UnsignedInt
+  user            User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_bids_user")
+  /// Snapshot of the bidder's name at bid time (users row may change later).
+  bidderUsername  String?   @map("bidder_username") @db.VarChar(32)
+  bidderFirstName String    @map("bidder_first_name") @db.VarChar(64)
+  amountUsd       Decimal   @map("amount_usd") @db.Decimal(12, 2)
+  /// Set when this bid triggered anti-sniping: the new ends_at.
+  extendedEndsAt  DateTime? @map("extended_ends_at") @db.DateTime(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  /// DB-level guarantee: one bid (one leader) per price level.
+  @@unique([auctionId, amountUsd], map: "uq_bids_auction_amount")
+  @@index([userId], map: "ix_bids_user")
+  @@map("bids")
+}
