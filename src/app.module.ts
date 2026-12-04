@@ -6,6 +6,7 @@ import { BotModule } from './bot/bot.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { LiveModule } from './live/live.module';
 import { HealthController } from './health.controller';
+import { AuctionsController } from './auctions/auctions.controller';
 
 @Module({
   imports: [
@@ -27,6 +28,6 @@ import { HealthController } from './health.controller';
     BotModule,
     LiveModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, AuctionsController],
 })
 export class AppModule {}
