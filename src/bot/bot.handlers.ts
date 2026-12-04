@@ -221,6 +221,24 @@ function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
       deps.editQueue.enqueue(chatId, auctionId, EDIT_PRIORITY.bid);
 
       const prev = r.previousLeader;
+      if (prev && prev.id !== r.bidder.id) {
+        // Public "outbid" notice in the group, threaded under the lot post. Best-effort.
+        await ctx.api
+          .sendMessage(
+            chatId,
+            `🔥 ${escapeHtml(leaderName(r.bidder))} outbid ${escapeHtml(leaderName(prev))} on ` +
+              `“${escapeHtml(r.auction.title)}”, now <b>${formatUsd(r.amountCents)}</b>` +
+              (r.extended ? ' (+2 min)' : '') + '.',
+            {
+              parse_mode: 'HTML',
+              disable_notification: true,
+              ...(r.auction.controlMessageId
+                ? { reply_parameters: { message_id: r.auction.controlMessageId, allow_sending_without_reply: true } }
+                : {}),
+            },
+          )
+          .catch((err) => deps.logger.warn({ auctionId, err }, 'group outbid notice failed'));
+      }
       if (prev && prev.id !== r.bidder.id && prev.hasStartedBot) {
         const link = r.auction.controlMessageId ? messageLink(chatId, r.auction.controlMessageId) : null;
         await deps.notifier.dmOne(
