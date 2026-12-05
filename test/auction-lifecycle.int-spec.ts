@@ -43,8 +43,8 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
     const admin = await prisma.user.findUniqueOrThrow({ where: { telegramId: BigInt(ADMIN_ID) } });
     const lot = await rt.auctions.create(
       {
-        title: 'Leica M3', images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }], stickerFileId: null, properties: [],
-        startPriceCents: 100_00, bidStepPct: 5, durationMinutes: 60, detailsUrl: null, createdByUserId: admin.id, ...over,
+        title: 'Leica M3', descriptionHtml: '<b>Leica M3</b>', images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }],
+        startPriceCents: 100_00, bidStepPct: 5, durationMinutes: 60, createdByUserId: admin.id, ...over,
       },
       'publish',
       now(),
@@ -79,7 +79,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       await rt.editQueue.processDue();
       const [edit] = groupEdits();
       expect(edit.payload.message_id).toBe(l.controlId);
-      expect(edit.payload.caption).toContain('💰 Current bid: <b>$105</b>\n👑 Leader: @alice · 1 bid');
+      expect(edit.payload.caption).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Current bid: <b>$105</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Leader: @alice · 1 bid');
       expect(edit.payload.reply_markup.inline_keyboard[0][0]).toEqual({ text: 'Bid $115', callback_data: `bid:${l.id}:11500` });
     });
 
@@ -226,17 +226,17 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       expect(await editsAfter(0)).toBe(1); // first tick after (re)start
       expect(await editsAfter(30_000)).toBe(0);
       expect(await editsAfter(30_000)).toBe(1);
-      expect(groupEdits().at(-1)!.payload.caption).toContain('⏳ Ends in <b>59m</b>');
+      expect(groupEdits().at(-1)!.payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>59m</b>');
 
       nowMs = l.endsAt.getTime() - 50_000; // last minute
       expect(await editsAfter(0)).toBe(1);
-      expect(groupEdits().at(-1)!.payload.caption).toContain('⏳ Ends in <b>50s</b>');
+      expect(groupEdits().at(-1)!.payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>50s</b>');
       expect(await editsAfter(5_000)).toBe(0);
       expect(await editsAfter(5_000)).toBe(1); // 10s cadence
       nowMs = l.endsAt.getTime() - 14_000; // last 15s
       expect(await editsAfter(0)).toBe(1);
       expect(await editsAfter(5_000)).toBe(1); // 5s cadence
-      expect(groupEdits().at(-1)!.payload.caption).toContain('⏳ Ends in <b>9s</b>');
+      expect(groupEdits().at(-1)!.payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>9s</b>');
     });
 
     it('respects the per-group edit budget across lots', async () => {
@@ -277,7 +277,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
 
       const final = groupEdits().at(-1)!.payload;
       expect(final.message_id).toBe(l.controlId);
-      expect(final.caption).toContain('🏁 <b>Sold for $135</b>\n👑 Winner: @bob · 4 bids');
+      expect(final.caption).toContain('🏁 <b>Sold for $135</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @bob · 4 bids');
       expect(final.reply_markup).toBeUndefined();
 
       const announce = tg.callsTo('sendMessage', GROUP).at(-1)!;
@@ -290,7 +290,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
 
       const summary = dmsTo(ADMIN_ID).at(-1)!.payload.text as string;
       expect(summary).toContain(`🏁 Lot #${l.id} “Leica M3” closed.`);
-      expect(summary).toContain(`👑 Winner: <a href="tg://user?id=${BOB}">@bob</a> (id ${BOB}) — <b>$135</b>`);
+      expect(summary).toContain(`<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: <a href="tg://user?id=${BOB}">@bob</a> (id ${BOB}) — <b>$135</b>`);
       expect(summary).toContain('🔨 4 bids from 3 bidders.');
       expect(summary).toContain(`2. <a href="tg://user?id=${CAROL}">Carol</a> (id ${CAROL}) — $125`);
       expect(summary).toContain(`3. <a href="tg://user?id=${ALICE}">@alice</a> (id ${ALICE}) — $105`);

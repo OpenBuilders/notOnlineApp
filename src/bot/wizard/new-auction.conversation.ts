@@ -1,15 +1,13 @@
 import { InlineKeyboard } from 'grammy';
 import type { NewAuctionInput } from '../../auctions/auctions.service';
 import { formatUsd } from '../../common/money';
+import type { MessageEntity } from 'grammy/types';
 import {
   parseDurationMinutes,
+  parseLotText,
   parsePriceCents,
-  parseProperties,
   parseStepPct,
-  parseTitle,
-  parseUrl,
   Parsed,
-  Property,
 } from '../../domain/parsers';
 import {
   addBidButton,
@@ -28,7 +26,7 @@ export const NEW_AUCTION = 'newAuction';
 export const MAX_IMAGES = 5;
 export const DEFAULT_STEP_PCT = 5;
 export const DEFAULT_DURATION_MIN = 24 * 60;
-const STEPS = 7;
+const STEPS = 5;
 
 /** Callback data used by wizard buttons. Step-specific so a stale button can't affect another step. */
 const CB = {
@@ -45,7 +43,7 @@ type WizardImage = NewAuctionInput['images'][number];
 
 /**
  * /new — step-by-step lot creation:
- * images → title → properties → start price → bid step → duration → details link
+ * images → lot text → start price → bid step → duration
  * → preview → publish now / save draft / cancel.
  *
  * Runs inside @grammyjs/conversations (replay-based): no side effects outside
@@ -68,13 +66,13 @@ export function newAuctionConversation(deps: BotDeps) {
     };
 
     /**
-     * Ask for a text value until it parses. With `skip`, also offers a button that returns
-     * `undefined` (the caller applies the default).
+     * Ask for a text value until it parses (the parser also gets the message's formatting).
+     * With `skip`, also offers a button that returns `undefined` (the caller applies the default).
      */
     async function askText<T>(
       step: string,
       prompt: string,
-      parse: (s: string) => Parsed<T>,
+      parse: (s: string, entities: MessageEntity[]) => Parsed<T>,
       skip?: string,
     ): Promise<T | undefined> {
       await ctx.reply(prompt, {
@@ -90,7 +88,7 @@ export function newAuctionConversation(deps: BotDeps) {
         }
         const text = u.message?.text;
         if (text !== undefined) {
-          const r = parse(text);
+          const r = parse(text, u.message?.entities ?? []);
           if (r.ok) return r.value;
           await u.reply(`⚠️ ${r.error}`);
           continue;
@@ -100,7 +98,7 @@ export function newAuctionConversation(deps: BotDeps) {
     }
 
     await ctx.reply(
-      '🆕 <b>New lot</b>\nI’ll ask 7 short questions, then show a preview. Send /cancel at any time to stop.',
+      `🆕 <b>New lot</b>\nI’ll ask ${STEPS} short questions, then show a preview. Send /cancel at any time to stop.`,
       html,
     );
 
@@ -144,63 +142,46 @@ export function newAuctionConversation(deps: BotDeps) {
       await ctx.reply(`🖼 ${MAX_IMAGES}/${MAX_IMAGES} photos — that’s the maximum. Any extra photos are ignored.`);
     }
 
-    // 2. Title ----------------------------------------------------------------------------
-    const title = (await askText(
-      'title',
-      `${header(2, 'Title')}\nSend the lot title. It’s shown in bold at the top of the post.`,
-      parseTitle,
+    // 2. Lot text ------------------------------------------------------------------------
+    const lotText = (await askText(
+      'text',
+      `${header(2, 'Lot text')}\nSend the title and description in one message. Formatting is kept as is: ` +
+        'bold, italic, links, quotes, custom emoji… The first line is used as the lot’s name in lists.',
+      parseLotText,
     ))!;
+    const { title, html: descriptionHtml } = lotText;
 
-    // 3. Properties -----------------------------------------------------------------------
-    const properties: Property[] =
-      (await askText(
-        'props',
-        `${header(3, 'Properties')}\nSend up to 4 properties, one per line:\n<code>Year: 1990\nCondition: Mint</code>\nor tap Skip.`,
-        parseProperties,
-        'Skip',
-      )) ?? [];
-
-    // 4. Start price ----------------------------------------------------------------------
+    // 3. Start price ----------------------------------------------------------------------
     const startPriceCents = (await askText(
       'price',
-      `${header(4, 'Starting price')}\nSend the starting price in USD, e.g. <code>100</code> or <code>1250.50</code>.`,
+      `${header(3, 'Starting price')}\nSend the starting price in USD, e.g. <code>100</code> or <code>1250.50</code>.`,
       parsePriceCents,
     ))!;
 
-    // 5. Bid step -------------------------------------------------------------------------
+    // 4. Bid step -------------------------------------------------------------------------
     const bidStepPct =
       (await askText(
         'step',
-        `${header(5, 'Bid step')}\nEach bid raises the price by this percentage (rounded up to a tidy amount). ` +
+        `${header(4, 'Bid step')}\nEach bid raises the price by this percentage (rounded up to a tidy amount). ` +
           `Send a number like <code>10</code>, or tap the button for ${DEFAULT_STEP_PCT}%.`,
         parseStepPct,
         `Use ${DEFAULT_STEP_PCT}%`,
       )) ?? DEFAULT_STEP_PCT;
 
-    // 6. Duration -------------------------------------------------------------------------
+    // 5. Duration -------------------------------------------------------------------------
     const durationMinutes =
       (await askText(
         'duration',
-        `${header(6, 'Duration')}\nHow long should the auction run after it’s posted? ` +
+        `${header(5, 'Duration')}\nHow long should the auction run after it’s posted? ` +
           'e.g. <code>24h</code>, <code>90m</code>, <code>2d</code>, <code>1d 12h</code>.',
         parseDurationMinutes,
         'Use 24h',
       )) ?? DEFAULT_DURATION_MIN;
 
-    // 7. Details link ---------------------------------------------------------------------
-    const detailsUrl =
-      (await askText(
-        'link',
-        `${header(7, 'Details link')}\nSend a link with more details (shown as “Details”), or tap Skip.`,
-        parseUrl,
-        'Skip',
-      )) ?? null;
-
     // Preview -----------------------------------------------------------------------------
     const view: LotView = {
       title,
-      properties,
-      detailsUrl,
+      descriptionHtml,
       startPriceCents,
       currentPriceCents: startPriceCents,
       bidStepPct,
@@ -261,7 +242,7 @@ export function newAuctionConversation(deps: BotDeps) {
         const id = await conversation.external(async () => {
           const creator = await deps.users.upsertFromTelegram(from, { hasStartedBot: true });
           const input: NewAuctionInput = {
-            title, images, stickerFileId: null, properties, startPriceCents, bidStepPct, durationMinutes, detailsUrl,
+            title, descriptionHtml, images, startPriceCents, bidStepPct, durationMinutes,
             createdByUserId: creator.id,
           };
           const lot = await deps.auctions.create(input, mode);

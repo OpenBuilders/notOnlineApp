@@ -3,13 +3,12 @@ import { escapeHtml } from '../common/html';
 import { formatUsd } from '../common/money';
 import { formatDuration, formatRemaining } from '../domain/format';
 import { nextBidCents } from '../domain/pricing';
-import type { Property } from '../domain/parsers';
 
 /** Everything the control message shows. Built from a DB row or from a wizard draft. */
 export interface LotView {
   title: string;
-  properties: Property[];
-  detailsUrl: string | null;
+  /** The lot text as Telegram HTML; null on older lots, which show the title in bold instead. */
+  descriptionHtml: string | null;
   startPriceCents: number;
   currentPriceCents: number;
   bidStepPct: number;
@@ -28,19 +27,16 @@ export function nextPriceCents(v: Pick<LotView, 'currentPriceCents' | 'bidStepPc
   return nextBidCents(v.currentPriceCents, v.bidStepPct);
 }
 
+/** The lot text, followed by an empty line. */
 function renderHead(v: LotView): string[] {
-  const lines: string[] = [`<b>${escapeHtml(v.title)}</b>`];
-  if (v.properties.length) {
-    lines.push('');
-    for (const p of v.properties) lines.push(`• <b>${escapeHtml(p.key)}:</b> ${escapeHtml(p.value)}`);
-  }
-  lines.push('');
-  return lines;
+  return [v.descriptionHtml ?? `<b>${escapeHtml(v.title)}</b>`, ''];
 }
 
-function renderDetails(v: LotView): string[] {
-  return v.detailsUrl ? [`🔗 <a href="${escapeHtml(v.detailsUrl)}">Details</a>`] : [];
-}
+/** Telegram custom emoji (HTML parse_mode); the inner char is the fallback where custom emoji can't render. */
+const customEmoji = (id: string, fallback: string) => `<tg-emoji emoji-id="${id}">${fallback}</tg-emoji>`;
+export const EMOJI_PRICE = customEmoji('5355301713865645841', '💰');
+export const EMOJI_LEADER = customEmoji('5336839569310523751', '👑');
+export const EMOJI_TIMER = customEmoji('5336854395537629179', '⏳');
 
 const plural = (n: number) => `${n} ${n === 1 ? 'bid' : 'bids'}`;
 
@@ -48,18 +44,17 @@ const plural = (n: number) => `${n} ${n === 1 ? 'bid' : 'bids'}`;
 export function renderControlText(v: LotView, now: Date): string {
   const lines = renderHead(v);
   if (v.bidCount > 0 && v.leader) {
-    lines.push(`💰 Current bid: <b>${formatUsd(v.currentPriceCents)}</b>`);
-    lines.push(`👑 Leader: ${escapeHtml(leaderName(v.leader))} · ${plural(v.bidCount)}`);
+    lines.push(`${EMOJI_PRICE} Current bid: <b>${formatUsd(v.currentPriceCents)}</b>`);
+    lines.push(`${EMOJI_LEADER} Leader: ${escapeHtml(leaderName(v.leader))} · ${plural(v.bidCount)}`);
   } else {
-    lines.push(`💰 Starting price: <b>${formatUsd(v.startPriceCents)}</b>`);
-    lines.push('👑 No bids yet');
+    lines.push(`${EMOJI_PRICE} Starting price: <b>${formatUsd(v.startPriceCents)}</b>`);
+    lines.push(`${EMOJI_LEADER} No bids yet`);
   }
   lines.push(
     v.endsAt
-      ? `⏳ Ends in <b>${formatRemaining(v.endsAt.getTime() - now.getTime())}</b>`
-      : `⏳ Runs for <b>${formatDuration(v.durationMinutes)}</b> after publishing`,
+      ? `${EMOJI_TIMER} Ends in <b>${formatRemaining(v.endsAt.getTime() - now.getTime())}</b>`
+      : `${EMOJI_TIMER} Runs for <b>${formatDuration(v.durationMinutes)}</b> after publishing`,
   );
-  lines.push(...renderDetails(v));
   return lines.join('\n');
 }
 
@@ -67,16 +62,15 @@ export function renderClosedText(v: LotView): string {
   const lines = renderHead(v);
   if (v.bidCount > 0 && v.leader) {
     lines.push(`🏁 <b>Sold for ${formatUsd(v.currentPriceCents)}</b>`);
-    lines.push(`👑 Winner: ${escapeHtml(leaderName(v.leader))} · ${plural(v.bidCount)}`);
+    lines.push(`${EMOJI_LEADER} Winner: ${escapeHtml(leaderName(v.leader))} · ${plural(v.bidCount)}`);
   } else {
     lines.push('🏁 <b>Closed without bids</b>');
   }
-  lines.push(...renderDetails(v));
   return lines.join('\n');
 }
 
 export function renderCancelledText(v: LotView): string {
-  return [...renderHead(v), '✖️ <b>Auction cancelled</b>', ...renderDetails(v)].join('\n');
+  return [...renderHead(v), '✖️ <b>Auction cancelled</b>'].join('\n');
 }
 
 export type ControlStatus = 'draft' | 'scheduled' | 'live' | 'closed' | 'cancelled';

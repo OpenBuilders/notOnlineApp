@@ -23,7 +23,7 @@ Things to try: press Bid twice quickly, press an old button after someone outbid
 
 ## Publishing
 
-Every 5 seconds the bot checks for `scheduled` lots whose `starts_at` has passed. That covers *Publish now* in the wizard, `/publish <id>`, and lots inserted directly into the database. Each due lot is posted to `GROUP_CHAT_ID` as **one message**: a photo whose HTML caption holds the title, properties, price, leader, countdown and Details link, with the buttons below it:
+Every 5 seconds the bot checks for `scheduled` lots whose `starts_at` has passed. That covers *Publish now* in the wizard, `/publish <id>`, and lots inserted directly into the database. Each due lot is posted to `GROUP_CHAT_ID` as **one message**: a photo whose HTML caption holds the lot text (title and description, with the admin's formatting), price, leader and countdown, with the buttons below it:
 
 - **◀ 1/3 ▶ photo carousel** (only with 2+ photos). Telegram can't attach buttons to an album, so the other photos are shown by swapping the photo in place. The shown photo is shared by everyone (`auctions.shown_image`), and swaps go through the same rate-limited edit queue as bids and the countdown.
 - **Bid $X**, while the lot is live. After closing or cancelling, the caption changes and only the carousel stays.
@@ -80,7 +80,7 @@ Or run everything in Docker: `docker compose up -d --build`. On start, the app c
 
 | Command | |
 |---|---|
-| `/new` | Step-by-step wizard: photos (1–5) → title → properties (≤4, skip) → starting price → bid step (default 5%) → duration (default 24h) → details link (skip) → **preview** → *Publish now* / *Save draft* / *Cancel* |
+| `/new` | Step-by-step wizard: photos (1–5) → lot text (title + description in one formatted message; the first line names the lot) → starting price → bid step (default 5%) → duration (default 24h) → **preview** → *Publish now* / *Save draft* / *Cancel* |
 | `/cancel` | While the wizard is open: stop it |
 | `/cancel <id>` | Cancel a draft, scheduled or live lot (asks for confirmation) |
 | `/publish <id>` | Publish a draft |

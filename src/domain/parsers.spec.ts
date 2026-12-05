@@ -1,14 +1,21 @@
-import {
-  parseDurationMinutes, parseLotId, parsePriceCents, parseProperties, parseStepPct, parseTitle, parseUrl,
-} from './parsers';
+import { parseDurationMinutes, parseLotId, parseLotText, parsePriceCents, parseStepPct } from './parsers';
 
 const val = <T>(r: { ok: boolean; value?: T }) => (r.ok ? r.value : 'ERR');
 
-describe('parseTitle', () => {
-  it('trims and collapses whitespace', () => expect(val(parseTitle('  Leica   M3 \n 1957 '))).toBe('Leica M3 1957'));
+describe('parseLotText', () => {
+  it('keeps formatting and takes the first non-empty line as the title', () => {
+    expect(val(parseLotText('\n  Leica   M3 \nMint, <boxed>', [{ type: 'bold', offset: 3, length: 5 }]))).toEqual({
+      title: 'Leica M3',
+      html: '\n  <b>Leica</b>   M3 \nMint, &lt;boxed&gt;',
+    });
+  });
+  it('shortens a long first line for the title', () => {
+    const r = parseLotText('x'.repeat(200));
+    expect(r.ok && r.value.title).toBe(`${'x'.repeat(127)}…`);
+  });
   it('rejects empty and too long', () => {
-    expect(val(parseTitle('   '))).toBe('ERR');
-    expect(val(parseTitle('x'.repeat(129)))).toBe('ERR');
+    expect(val(parseLotText('   '))).toBe('ERR');
+    expect(val(parseLotText('x'.repeat(851)))).toBe('ERR');
   });
 });
 
@@ -28,24 +35,6 @@ describe('parseDurationMinutes', () => {
   it.each([['24', 1440], ['24h', 1440], ['90m', 90], ['2d', 2880], ['1d 12h', 2160], ['1D12H30M', 2190]])(
     '%s → %d min', (s, m) => expect(val(parseDurationMinutes(s))).toBe(m));
   it.each(['1m', '31d', 'tomorrow', '1.5h', ''])('rejects %s', (s) => expect(val(parseDurationMinutes(s))).toBe('ERR'));
-});
-
-describe('parseProperties', () => {
-  it('parses lines, ignores bullets and blank lines', () =>
-    expect(val(parseProperties('• Year: 1990\n\n- Condition: Mint: boxed'))).toEqual([
-      { key: 'Year', value: '1990' },
-      { key: 'Condition', value: 'Mint: boxed' },
-    ]));
-  it('rejects more than 4 and malformed lines', () => {
-    expect(val(parseProperties('a:1\nb:2\nc:3\nd:4\ne:5'))).toBe('ERR');
-    expect(val(parseProperties('just text'))).toBe('ERR');
-    expect(val(parseProperties(': value'))).toBe('ERR');
-  });
-});
-
-describe('parseUrl', () => {
-  it('accepts https', () => expect(val(parseUrl('https://example.com/lot/1'))).toBe('https://example.com/lot/1'));
-  it.each(['example.com', 'ftp://x.com/a', 'javascript:alert(1)'])('rejects %s', (s) => expect(val(parseUrl(s))).toBe('ERR'));
 });
 
 describe('parseLotId', () => {

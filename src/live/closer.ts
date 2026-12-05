@@ -9,7 +9,7 @@ import { AuctionStatus } from '../generated/prisma/client';
 import type { BotLogger } from '../bot/bot.deps';
 import type { Notifier } from '../bot/notifier';
 import type { PrismaService } from '../prisma/prisma.service';
-import { leaderName } from '../render/control-message';
+import { EMOJI_LEADER, leaderName } from '../render/control-message';
 import { EDIT_PRIORITY, EditQueue } from './edit-queue';
 
 export interface CloserDeps {
@@ -159,7 +159,7 @@ export class Closer {
     const distinctUsers = new Set(bids.map((b) => b.userId)).size;
     const lines = [
       `🏁 Lot #${id} “${title}” closed.`,
-      `👑 Winner: ${who(bids[0])} — <b>${price}</b>`,
+      `${EMOJI_LEADER} Winner: ${who(bids[0])} — <b>${price}</b>`,
       `🔨 ${bids.length} ${bids.length === 1 ? 'bid' : 'bids'} from ${distinctUsers} ${distinctUsers === 1 ? 'bidder' : 'bidders'}.`,
     ];
     const runnerUps: string[] = [];

@@ -151,8 +151,6 @@ export class Publisher {
           status: AuctionStatus.live,
           endsAt,
           chatId: BigInt(groupChatId),
-          stickerMessageId: null,
-          albumMessageIds: [],
           controlMessageId: posted.messageId,
           shownImage: 0,
         },

@@ -1,28 +1,16 @@
+import type { MessageEntity } from 'grammy/types';
+import { entitiesToHtml } from '../common/entities-html';
 /** Validation/parsing of admin input in the /new wizard. Error texts are shown to the admin. */
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 const ok = <T>(value: T): Parsed<T> => ({ ok: true, value });
 const fail = <T = never>(error: string): Parsed<T> => ({ ok: false, error });
 
 export const MAX_TITLE = 128;
-export const MAX_PROPERTIES = 4;
-export const MAX_PROP_KEY = 32;
-export const MAX_PROP_VALUE = 128;
-export const MAX_URL = 512;
+/** Leaves room for the auction lines under Telegram's 1024-character caption limit. */
+export const MAX_LOT_TEXT = 850;
 export const MAX_PRICE_CENTS = 9_999_999_999_99; // DECIMAL(12,2)
 export const MIN_DURATION_MIN = 5;
 export const MAX_DURATION_MIN = 30 * 24 * 60;
-
-export interface Property {
-  key: string;
-  value: string;
-}
-
-export function parseTitle(input: string): Parsed<string> {
-  const t = input.replace(/\s+/g, ' ').trim();
-  if (!t) return fail('The title can’t be empty.');
-  if (t.length > MAX_TITLE) return fail(`The title is too long (${t.length}/${MAX_TITLE} characters).`);
-  return ok(t);
-}
 
 export function parsePriceCents(input: string): Parsed<number> {
   const s = input.trim().replace(/^\$/, '').replace(/[\s,]/g, '');
@@ -59,35 +47,21 @@ export function parseDurationMinutes(input: string): Parsed<number> {
   return ok(minutes);
 }
 
-/** One "Key: Value" per line, up to 4 lines. Leading bullets are ignored. */
-export function parseProperties(input: string): Parsed<Property[]> {
-  const lines = input.split('\n').map((l) => l.replace(/^\s*[•\-*]\s*/, '').trim()).filter(Boolean);
-  if (lines.length === 0) return fail('Send at least one line like “Year: 1990”, or tap Skip.');
-  if (lines.length > MAX_PROPERTIES) return fail(`At most ${MAX_PROPERTIES} properties, you sent ${lines.length}.`);
-  const props: Property[] = [];
-  for (const line of lines) {
-    const i = line.indexOf(':');
-    const key = i > 0 ? line.slice(0, i).trim() : '';
-    const value = i > 0 ? line.slice(i + 1).trim() : '';
-    if (!key || !value) return fail(`“${line}” — use the format Key: Value.`);
-    if (key.length > MAX_PROP_KEY) return fail(`Name “${key}” is too long (max ${MAX_PROP_KEY}).`);
-    if (value.length > MAX_PROP_VALUE) return fail(`Value for “${key}” is too long (max ${MAX_PROP_VALUE}).`);
-    props.push({ key, value });
-  }
-  return ok(props);
+/** The lot text: title + description with the admin's own formatting. */
+export interface LotText {
+  /** First line, plain — used wherever the lot is named (lists, notices, API). */
+  title: string;
+  /** The whole message as Telegram HTML. */
+  html: string;
 }
 
-export function parseUrl(input: string): Parsed<string> {
-  const s = input.trim();
-  let u: URL;
-  try {
-    u = new URL(s);
-  } catch {
-    return fail('Send a full link starting with https://');
-  }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return fail('Only http(s) links are supported.');
-  if (s.length > MAX_URL) return fail(`The link is too long (max ${MAX_URL} characters).`);
-  return ok(u.toString());
+/** The lot text as sent by the admin (text + formatting entities). */
+export function parseLotText(text: string, entities: readonly MessageEntity[] = []): Parsed<LotText> {
+  if (!text.trim()) return fail('The text can’t be empty.');
+  if (text.length > MAX_LOT_TEXT) return fail(`The text is too long (${text.length}/${MAX_LOT_TEXT} characters).`);
+  const firstLine = text.split('\n').find((l) => l.trim())!.replace(/\s+/g, ' ').trim();
+  const title = firstLine.length > MAX_TITLE ? `${firstLine.slice(0, MAX_TITLE - 1)}…` : firstLine;
+  return ok({ title, html: entitiesToHtml(text, entities) });
 }
 
 /** "12" or "#12" */

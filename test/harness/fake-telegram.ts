@@ -143,9 +143,11 @@ export class FakeTelegram {
 
     return {
       id,
-      text: (text: string) => {
+      /** A text message; `entities` is its formatting (bot commands are marked automatically). */
+      text: (text: string, entities: Record<string, unknown>[] = []) => {
         const m = /^\/\w+/.exec(text);
-        return send({ text, ...(m ? { entities: [{ type: 'bot_command', offset: 0, length: m[0].length }] } : {}) });
+        const all = [...(m ? [{ type: 'bot_command', offset: 0, length: m[0].length }] : []), ...entities];
+        return send({ text, ...(all.length ? { entities: all } : {}) });
       },
       photo: (fileId: string, extra: Record<string, unknown> = {}) =>
         send({

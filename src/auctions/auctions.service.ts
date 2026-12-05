@@ -1,5 +1,4 @@
 import { fromCents, toCents } from '../common/money';
-import type { Property } from '../domain/parsers';
 import { AuctionStatus, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { Gallery, LotView } from '../render/control-message';
@@ -7,12 +6,11 @@ import type { Gallery, LotView } from '../render/control-message';
 export interface NewAuctionInput {
   title: string;
   images: { fileId: string; fileUniqueId: string }[];
-  stickerFileId: string | null;
-  properties: Property[];
+  /** The lot text as Telegram HTML; `title` is its first line. */
+  descriptionHtml: string;
   startPriceCents: number;
   bidStepPct: number;
   durationMinutes: number;
-  detailsUrl: string | null;
   createdByUserId: number;
 }
 
@@ -43,9 +41,7 @@ export class AuctionsService {
         status: mode === 'publish' ? AuctionStatus.scheduled : AuctionStatus.draft,
         startsAt: mode === 'publish' ? now : null,
         title: input.title,
-        properties: input.properties as unknown as Prisma.InputJsonValue,
-        stickerFileId: input.stickerFileId,
-        detailsUrl: input.detailsUrl,
+        description: input.descriptionHtml,
         startPriceUsd: price,
         currentPriceUsd: price,
         bidStepPct: new Prisma.Decimal(input.bidStepPct),
@@ -98,8 +94,7 @@ export class AuctionsService {
 export function toLotView(a: AuctionWithLeader): LotView {
   return {
     title: a.title,
-    properties: (a.properties as unknown as Property[]) ?? [],
-    detailsUrl: a.detailsUrl,
+    descriptionHtml: a.description,
     startPriceCents: toCents(a.startPriceUsd),
     currentPriceCents: toCents(a.currentPriceUsd),
     bidStepPct: a.bidStepPct.toNumber(),

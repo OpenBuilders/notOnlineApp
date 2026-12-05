@@ -37,9 +37,9 @@ model Auction {
   status AuctionStatus @default(draft)
   title  String        @db.VarChar(128)
 
-  properties    Json
-  stickerFileId String? @map("sticker_file_id") @db.VarChar(255)
-  detailsUrl    String? @map("details_url") @db.VarChar(512)
+  /// The lot text (title + description) as Telegram HTML, formatting kept. `title` is its first line.
+  /// Null on lots created before it existed: those show the title in bold.
+  description String? @db.Text
 
   startPriceUsd   Decimal @map("start_price_usd") @db.Decimal(12, 2)
   bidStepPct      Decimal @default(5) @map("bid_step_pct") @db.Decimal(5, 2)
@@ -59,8 +59,6 @@ model Auction {
 
   // Group messages
   chatId           BigInt? @map("chat_id")
-  stickerMessageId Int?    @map("sticker_message_id")
-  albumMessageIds  Json?   @map("album_message_ids")
   controlMessageId Int?    @map("control_message_id")
   /// Index of the photo the lot post currently shows (photo carousel).
   shownImage       Int     @default(0) @map("shown_image") @db.UnsignedTinyInt

@@ -37,8 +37,8 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
 
   const wizardLot = (over: Partial<NewAuctionInput> = {}): NewAuctionInput => ({
     title: 'Leica M3', images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }, { fileId: 'ph-2', fileUniqueId: 'u2' }],
-    stickerFileId: null, properties: [{ key: 'Year', value: '1957' }], startPriceCents: 100_00,
-    bidStepPct: 5, durationMinutes: 24 * 60, detailsUrl: 'https://example.com/1', createdByUserId: creatorId, ...over,
+    descriptionHtml: '<b>Leica M3</b>\n<i>Year:</i> 1957 · <a href="https://example.com/1">details</a>',
+    startPriceCents: 100_00, bidStepPct: 5, durationMinutes: 24 * 60, createdByUserId: creatorId, ...over,
   });
   const publishNow = (over: Partial<NewAuctionInput> = {}) => auctions.create(wizardLot(over), 'publish', new Date(nowMs));
   const dmsTo = (id: number) => tg.callsTo('sendMessage', id).map((c) => c.payload.text as string);
@@ -53,8 +53,8 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     expect(post.photo).toBe('ph-1');
     expect(post.parse_mode).toBe('HTML');
     expect(post.caption).toBe(
-      ['<b>Leica M3</b>', '', '• <b>Year:</b> 1957', '', '💰 Starting price: <b>$100</b>', '👑 No bids yet',
-        '⏳ Ends in <b>1d</b>', '🔗 <a href="https://example.com/1">Details</a>'].join('\n'),
+      ['<b>Leica M3</b>', '<i>Year:</i> 1957 · <a href="https://example.com/1">details</a>', '', '<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Starting price: <b>$100</b>', '<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> No bids yet',
+        '<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>1d</b>'].join('\n'),
     );
     expect(post.reply_markup.inline_keyboard).toEqual([
       [
@@ -66,10 +66,9 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     ]);
 
     const live = await prisma.auction.findUniqueOrThrow({ where: { id: lot.id } });
-    expect(live).toMatchObject({ status: 'live', chatId: BigInt(GROUP), extensionCount: 0, shownImage: 0, stickerMessageId: null });
+    expect(live).toMatchObject({ status: 'live', chatId: BigInt(GROUP), extensionCount: 0, shownImage: 0 });
     expect(live.endsAt!.getTime()).toBe(nowMs + 24 * 60 * MIN);
     expect(live.publishedAt!.getTime()).toBe(nowMs);
-    expect(live.albumMessageIds).toEqual([]);
     expect(live.controlMessageId).toEqual(expect.any(Number));
 
     // Only the creator is told, with a link to the post
@@ -142,8 +141,8 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
   it('a lot inserted straight into the DB: image by URL (file_id cached), own ends_at kept, all admins told', async () => {
     const ends = new Date(nowMs + 3 * 60 * MIN);
     await prisma.$executeRaw`
-      INSERT INTO auctions (id, status, title, properties, start_price_usd, current_price_usd, starts_at, ends_at)
-      VALUES (500, 'scheduled', 'Direct lot', '[]', 50, 50, ${new Date(nowMs - MIN)}, ${ends})`;
+      INSERT INTO auctions (id, status, title, start_price_usd, current_price_usd, starts_at, ends_at)
+      VALUES (500, 'scheduled', 'Direct lot', 50, 50, ${new Date(nowMs - MIN)}, ${ends})`;
     await prisma.$executeRaw`INSERT INTO auction_images (auction_id, position, source_url) VALUES (500, 0, 'https://cdn.example.com/a.jpg')`;
 
     expect(await publisher.runOnce()).toBe(1);
@@ -152,7 +151,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     expect(a.status).toBe('live');
     expect(a.endsAt!.getTime()).toBe(ends.getTime());
     expect(a.images[0]).toMatchObject({ fileId: expect.stringMatching(/^tg-file-/), sourceUrl: 'https://cdn.example.com/a.jpg' });
-    expect(tg.callsTo('sendPhoto', GROUP)[0].payload.caption).toContain('⏳ Ends in <b>3h</b>');
+    expect(tg.callsTo('sendPhoto', GROUP)[0].payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>3h</b>');
     expect(dmsTo(ADMIN_ID)).toHaveLength(1);
     expect(dmsTo(ADMIN_2)).toHaveLength(1);
   });
@@ -163,8 +162,8 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
   ])('refuses to publish a lot with %s: cancels it and tells the admins', async (_n, kind, msg) => {
     const ends = kind === 'ends_at' ? new Date(nowMs - MIN) : new Date(nowMs + 60 * MIN);
     await prisma.$executeRaw`
-      INSERT INTO auctions (id, status, title, properties, start_price_usd, current_price_usd, starts_at, ends_at)
-      VALUES (600, 'scheduled', 'Broken', '[]', 50, 50, ${new Date(nowMs - 2 * 60 * MIN)}, ${ends})`;
+      INSERT INTO auctions (id, status, title, start_price_usd, current_price_usd, starts_at, ends_at)
+      VALUES (600, 'scheduled', 'Broken', 50, 50, ${new Date(nowMs - 2 * 60 * MIN)}, ${ends})`;
     if (kind !== 'images') {
       await prisma.$executeRaw`INSERT INTO auction_images (auction_id, position, file_id) VALUES (600, 0, 'x')`;
     }

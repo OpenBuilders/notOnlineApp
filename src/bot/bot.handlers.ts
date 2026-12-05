@@ -5,11 +5,12 @@ import { escapeHtml } from '../common/html';
 import { formatUsd } from '../common/money';
 import { formatRemaining } from '../domain/format';
 import { parseLotId } from '../domain/parsers';
+import { nextBidCents } from '../domain/pricing';
 import { AuctionStatus } from '../generated/prisma/client';
 import { messageLink } from '../common/message-link';
 import { fromDbId } from '../common/telegram-id';
 import { EDIT_PRIORITY } from '../live/edit-queue';
-import { BID_CALLBACK_RE, GALLERY_CALLBACK_RE, leaderName } from '../render/control-message';
+import { BID_CALLBACK_RE, GALLERY_CALLBACK_RE, bidCallbackData, leaderName } from '../render/control-message';
 import type { BotContext } from './bot.context';
 import type { BotDeps } from './bot.deps';
 import { NEW_AUCTION, newAuctionConversation } from './wizard/new-auction.conversation';
@@ -172,6 +173,9 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
 const MEMBER_STATUSES = new Set(['member', 'administrator', 'creator']);
 
 /** The Bid button under a lot in the group: `bid:<auctionId>:<expectedCents>`. */
+/** Picture attached to the group's new-bid (outbid) notice. */
+const NEW_BID_IMAGE_URL = 'https://not.ams3.cdn.digitaloceanspaces.com/auction/new_bid.jpeg';
+
 function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
   bot.callbackQuery(BID_CALLBACK_RE, async (ctx) => {
     const auctionId = Number(ctx.match[1]);
@@ -222,21 +226,27 @@ function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
 
       const prev = r.previousLeader;
       if (prev && prev.id !== r.bidder.id) {
-        // Public "outbid" notice in the group, threaded under the lot post. Best-effort.
+        // Public "new bid" notice in the group, threaded under the lot post, with a button to outbid. Best-effort.
+        const nextCents = nextBidCents(r.amountCents, r.auction.bidStepPct.toNumber());
         await ctx.api
-          .sendMessage(
-            chatId,
-            `🔥 ${escapeHtml(leaderName(r.bidder))} outbid ${escapeHtml(leaderName(prev))} on ` +
-              `“${escapeHtml(r.auction.title)}”, now <b>${formatUsd(r.amountCents)}</b>` +
-              (r.extended ? ' (+2 min)' : '') + '.',
-            {
-              parse_mode: 'HTML',
-              disable_notification: true,
-              ...(r.auction.controlMessageId
-                ? { reply_parameters: { message_id: r.auction.controlMessageId, allow_sending_without_reply: true } }
-                : {}),
-            },
-          )
+          .sendPhoto(chatId, NEW_BID_IMAGE_URL, {
+            caption: [
+              `<b>${formatUsd(r.amountCents)}</b>`,
+              '',
+              `New bid from ${escapeHtml(leaderName(r.bidder))} on ${escapeHtml(r.auction.title)}`,
+              '',
+              `${escapeHtml(leaderName(prev))}, you’ve been outbid`,
+            ].join('\n'),
+            parse_mode: 'HTML',
+            reply_markup: new InlineKeyboard().text(
+              `Bid ${formatUsd(nextCents)}`,
+              bidCallbackData(auctionId, nextCents),
+            ),
+            disable_notification: true,
+            ...(r.auction.controlMessageId
+              ? { reply_parameters: { message_id: r.auction.controlMessageId, allow_sending_without_reply: true } }
+              : {}),
+          })
           .catch((err) => deps.logger.warn({ auctionId, err }, 'group outbid notice failed'));
       }
       if (prev && prev.id !== r.bidder.id && prev.hasStartedBot) {

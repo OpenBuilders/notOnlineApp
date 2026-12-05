@@ -32,21 +32,22 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
 
   async function walkToPreview(opts: { photos?: string[] } = {}) {
     await admin.text('/new');
-    expect(tg.takeTexts().join('\n')).toContain('Step 1/7 · Photos');
+    expect(tg.takeTexts().join('\n')).toContain('Step 1/5 · Photos');
     for (const p of opts.photos ?? ['photo-A', 'photo-B']) await admin.photo(p, { media_group_id: 'album-1' });
     if ((opts.photos ?? ['a', 'b']).length < 5) await admin.press('wiz:images:done');
-    expect(lastText()).toContain('Step 2/7 · Title');
-    await admin.text('Leica M3 <1957>');
-    expect(lastText()).toContain('Step 3/7 · Properties');
-    await admin.text('Year: 1957\nCondition: Mint');
-    expect(lastText()).toContain('Step 4/7 · Starting price');
+    expect(lastText()).toContain('Step 2/5 · Lot text');
+    // Bold title, a link and a quote, as an admin would format them in Telegram.
+    await admin.text('Leica M3 <1957>\nBy Leitz\nMint & boxed', [
+      { type: 'bold', offset: 0, length: 15 },
+      { type: 'text_link', offset: 19, length: 5, url: 'https://leitz.example' },
+      { type: 'blockquote', offset: 25, length: 12 },
+    ]);
+    expect(lastText()).toContain('Step 3/5 · Starting price');
     await admin.text('100');
-    expect(lastText()).toContain('Step 5/7 · Bid step');
+    expect(lastText()).toContain('Step 4/5 · Bid step');
     await admin.press('wiz:step:skip'); // default 5%
-    expect(lastText()).toContain('Step 6/7 · Duration');
+    expect(lastText()).toContain('Step 5/5 · Duration');
     await admin.text('2d');
-    expect(lastText()).toContain('Step 7/7 · Details link');
-    await admin.press('wiz:link:skip');
   }
 
   it('walks the whole wizard, previews the post exactly as the group will see it, saves a draft', async () => {
@@ -61,9 +62,10 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     expect(control.payload.parse_mode).toBe('HTML');
     expect(control.payload.caption).toBe(
       [
-        '<b>Leica M3 &lt;1957&gt;</b>', '',
-        '• <b>Year:</b> 1957', '• <b>Condition:</b> Mint', '',
-        '💰 Starting price: <b>$100</b>', '👑 No bids yet', '⏳ Runs for <b>2d</b> after publishing',
+        '<b>Leica M3 &lt;1957&gt;</b>',
+        'By <a href="https://leitz.example">Leitz</a>',
+        '<blockquote>Mint &amp; boxed</blockquote>', '',
+        '<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Starting price: <b>$100</b>', '<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> No bids yet', '<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Runs for <b>2d</b> after publishing',
       ].join('\n'),
     );
     expect(control.payload.reply_markup.inline_keyboard).toEqual([
@@ -89,9 +91,10 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
 
     const [lot] = await prisma.auction.findMany({ include: { images: { orderBy: { position: 'asc' } }, createdBy: true } });
     expect(lot).toMatchObject({
-      status: 'draft', title: 'Leica M3 <1957>', stickerFileId: null, detailsUrl: null,
+      status: 'draft', title: 'Leica M3 <1957>',
       durationMinutes: 2880, startsAt: null, endsAt: null, bidCount: 0, leaderUserId: null,
-      properties: [{ key: 'Year', value: '1957' }, { key: 'Condition', value: 'Mint' }],
+      description:
+        '<b>Leica M3 &lt;1957&gt;</b>\nBy <a href="https://leitz.example">Leitz</a>\n<blockquote>Mint &amp; boxed</blockquote>',
     });
     expect(lot.startPriceUsd.toString()).toBe('100');
     expect(lot.currentPriceUsd.toString()).toBe('100');
@@ -118,7 +121,6 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     expect(lot.startsAt!.getTime()).toBeGreaterThanOrEqual(before - 1000);
     expect(lot.endsAt).toBeNull(); // set by the publisher when it actually posts
     expect(lot.images).toHaveLength(5);
-    expect(lot.stickerFileId).toBeNull();
   });
 
   it('re-asks on invalid input until it is valid', async () => {
@@ -129,14 +131,11 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     expect(lastText()).toMatch(/send it as a photo/);
     await admin.photo('x');
     await admin.press('wiz:images:done');
-    await admin.text('   '.padEnd(3)); // whitespace-only title
+    await admin.text('   '.padEnd(3)); // whitespace-only text
     expect(lastText()).toMatch(/can’t be empty/);
-    await admin.text('x'.repeat(129));
+    await admin.text('x'.repeat(851));
     expect(lastText()).toMatch(/too long/);
     await admin.text('Camera');
-    await admin.text('no colon here');
-    expect(lastText()).toMatch(/Key: Value/);
-    await admin.press('wiz:props:skip');
     for (const bad of ['abc', '0', '1.234']) {
       await admin.text(bad);
       expect(lastText()).toMatch(/⚠️/);
@@ -148,13 +147,9 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     await admin.text('tomorrow');
     expect(lastText()).toMatch(/duration like/);
     await admin.text('90m');
-    await admin.text('example.com');
-    expect(lastText()).toMatch(/https:\/\//);
-    await admin.text('https://example.com/lot/7');
     const control = tg.take().find((c) => c.method === 'sendPhoto')!;
-    expect(control.payload.caption).toContain('💰 Starting price: <b>$1,250.50</b>');
-    expect(control.payload.caption).toContain('⏳ Runs for <b>1h 30m</b>');
-    expect(control.payload.caption).toContain('🔗 <a href="https://example.com/lot/7">Details</a>');
+    expect(control.payload.caption).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Starting price: <b>$1,250.50</b>');
+    expect(control.payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Runs for <b>1h 30m</b>');
     expect(control.payload.reply_markup.inline_keyboard[0][0].text).toBe('Bid $1,400'); // 1375.55 → $50 step
     await admin.press('wiz:cancel');
     expect(lastText()).toBe('Cancelled. Nothing was saved.');
@@ -166,12 +161,14 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     await admin.photo('x');
     await admin.press('wiz:images:done');
     await admin.text('Camera');
-    await admin.press('wiz:props:skip');
-    // now on starting price; press the old properties Skip again
-    await admin.press('wiz:props:skip');
-    expect(tg.take().filter((c) => c.method === 'answerCallbackQuery').at(-1)!.payload.text).toMatch(/send text/i);
     await admin.text('100');
-    expect(lastText()).toContain('Step 5/7');
+    await admin.press('wiz:step:skip');
+    // now on duration; press the old bid-step Skip again
+    await admin.press('wiz:step:skip');
+    expect(tg.take().filter((c) => c.method === 'answerCallbackQuery').at(-1)!.payload.text).toMatch(/send text/i);
+    expect(await prisma.auction.count()).toBe(0);
+    await admin.text('2h');
+    expect(lastText()).toMatch(/Publish it now/);
   });
 
   it('/cancel stops the wizard; /new mid-wizard restarts it; commands still work mid-wizard', async () => {
@@ -180,10 +177,10 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     await admin.text('/list'); // handled without disturbing the wizard
     expect(lastText()).toBe('No lots yet. Create one with /new.');
     await admin.press('wiz:images:done');
-    expect(lastText()).toContain('Step 2/7');
+    expect(lastText()).toContain('Step 2/5');
 
     await admin.text('/new'); // restart
-    expect(tg.takeTexts().join('\n')).toContain('Step 1/7');
+    expect(tg.takeTexts().join('\n')).toContain('Step 1/5');
     await admin.text('Some title'); // we're on photos again, text isn't accepted
     expect(lastText()).toBe('Send at least one photo.');
 
@@ -197,8 +194,8 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
   it('admin commands: /publish, /list, /cancel <id> with confirmation', async () => {
     const creator = await new UsersService(prisma).upsertFromTelegram({ id: ADMIN_ID, first_name: 'Ada' });
     const input = {
-      title: 'Watch', images: [{ fileId: 'f', fileUniqueId: 'u' }], stickerFileId: null, properties: [],
-      startPriceCents: 200_00, bidStepPct: 5, durationMinutes: 60, detailsUrl: null, createdByUserId: creator.id,
+      title: 'Watch', descriptionHtml: '<b>Watch</b>', images: [{ fileId: 'f', fileUniqueId: 'u' }],
+      startPriceCents: 200_00, bidStepPct: 5, durationMinutes: 60, createdByUserId: creator.id,
     };
     const draft = await auctions.create(input, 'draft');
     const other = await auctions.create({ ...input, title: 'Ring' }, 'draft');
