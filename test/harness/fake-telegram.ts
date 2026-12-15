@@ -92,6 +92,8 @@ export class FakeTelegram {
         return msg({ sticker: { file_id: p.sticker } });
       case 'sendPhoto':
         return msg({ photo: this.photoSizes(p.photo) });
+      case 'sendAnimation':
+        return msg({ animation: { file_id: `tg-anim-${this.messageId}`, file_unique_id: `u-anim-${this.messageId}` }, caption: p.caption });
       case 'editMessageMedia':
         return msg({ message_id: p.message_id, photo: this.photoSizes(p.media.media), caption: p.media.caption });
       case 'sendMediaGroup':

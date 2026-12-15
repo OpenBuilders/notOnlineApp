@@ -1,5 +1,6 @@
 import type { Api } from 'grammy';
 import { InlineKeyboard } from 'grammy';
+import { randomFinishedGif } from '../common/gifs';
 import { escapeHtml } from '../common/html';
 import { messageLink } from '../common/message-link';
 import { formatUsd, toCents } from '../common/money';
@@ -99,16 +100,13 @@ export class Closer {
 
     let resultMessageId: number;
     try {
-      const msg = await api.sendMessage(
-        chatId,
-        winner
+      const msg = await api.sendAnimation(chatId, randomFinishedGif(), {
+        caption: winner
           ? `🏁 <b>Sold!</b> “${title}” goes to ${escapeHtml(leaderName(winner))} for <b>${price}</b>. Congratulations!`
           : `🏁 “${title}” closed without bids.`,
-        {
-          parse_mode: 'HTML',
-          ...(a.controlMessageId ? { reply_parameters: { message_id: a.controlMessageId, allow_sending_without_reply: true } } : {}),
-        },
-      );
+        parse_mode: 'HTML',
+        ...(a.controlMessageId ? { reply_parameters: { message_id: a.controlMessageId, allow_sending_without_reply: true } } : {}),
+      });
       resultMessageId = msg.message_id;
     } catch (err) {
       logger.error({ auctionId: id, error: describeTelegramError(err) }, 'result announcement failed; will retry');

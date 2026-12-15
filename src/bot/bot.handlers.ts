@@ -1,6 +1,7 @@
 import { conversations, createConversation } from '@grammyjs/conversations';
 import { Bot, Context, InlineKeyboard } from 'grammy';
 import { toLotView } from '../auctions/auctions.service';
+import { randomBidGif } from '../common/gifs';
 import { escapeHtml } from '../common/html';
 import { formatUsd } from '../common/money';
 import { formatRemaining } from '../domain/format';
@@ -173,9 +174,6 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
 const MEMBER_STATUSES = new Set(['member', 'administrator', 'creator']);
 
 /** The Bid button under a lot in the group: `bid:<auctionId>:<expectedCents>`. */
-/** Picture attached to the group's new-bid (outbid) notice. */
-const NEW_BID_IMAGE_URL = 'https://not.ams3.cdn.digitaloceanspaces.com/auction/new_bid.jpeg';
-
 function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
   bot.callbackQuery(BID_CALLBACK_RE, async (ctx) => {
     const auctionId = Number(ctx.match[1]);
@@ -229,7 +227,7 @@ function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
         // Public "new bid" notice in the group, threaded under the lot post, with a button to outbid. Best-effort.
         const nextCents = nextBidCents(r.amountCents, r.auction.bidStepPct.toNumber());
         await ctx.api
-          .sendPhoto(chatId, NEW_BID_IMAGE_URL, {
+          .sendAnimation(chatId, randomBidGif(), {
             caption: [
               `<b>${formatUsd(r.amountCents)}</b>`,
               '',

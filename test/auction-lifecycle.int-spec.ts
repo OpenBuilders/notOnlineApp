@@ -99,6 +99,21 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       expect(await prisma.bid.count()).toBe(1);
     });
 
+    it('posts a new-bid notice with a random GIF and a Bid button when the lead changes hands', async () => {
+      const l = await liveLot();
+      await bid(alice(), l, 105_00);
+      expect(tg.callsTo('sendAnimation', GROUP)).toHaveLength(0); // first bid: nobody was outbid
+      await bid(bob(), l, 115_00);
+      const [notice] = tg.callsTo('sendAnimation', GROUP);
+      expect(notice.payload.animation).toMatch(/^https:\/\/not\.ams3\.cdn\.digitaloceanspaces\.com\/auction\/bid\/([1-9]|1\d|2[0-6])\.gif$/);
+      expect(notice.payload.caption).toBe('<b>$115</b>\n\nNew bid from @bob on Leica M3\n\n@alice, you’ve been outbid');
+      expect(notice.payload).toMatchObject({
+        parse_mode: 'HTML', disable_notification: true,
+        reply_parameters: { message_id: l.controlId, allow_sending_without_reply: true },
+      });
+      expect(notice.payload.reply_markup.inline_keyboard[0][0]).toEqual({ text: 'Bid $125', callback_data: `bid:${l.id}:12500` });
+    });
+
     it('DMs the outbid user (if they started the bot) with a link back to the group', async () => {
       const l = await liveLot();
       await alice().text('/start');
@@ -280,8 +295,9 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       expect(final.caption).toContain('🏁 <b>Sold for $135</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @bob · 4 bids');
       expect(final.reply_markup).toBeUndefined();
 
-      const announce = tg.callsTo('sendMessage', GROUP).at(-1)!;
-      expect(announce.payload.text).toBe('🏁 <b>Sold!</b> “Leica M3” goes to @bob for <b>$135</b>. Congratulations!');
+      const announce = tg.callsTo('sendAnimation', GROUP).at(-1)!;
+      expect(announce.payload.animation).toMatch(/^https:\/\/not\.ams3\.cdn\.digitaloceanspaces\.com\/auction\/finished\/([1-9]|10)\.gif$/);
+      expect(announce.payload.caption).toBe('🏁 <b>Sold!</b> “Leica M3” goes to @bob for <b>$135</b>. Congratulations!');
       expect(announce.payload.reply_parameters).toEqual({ message_id: l.controlId, allow_sending_without_reply: true });
       expect(a.resultMessageId).toEqual(expect.any(Number));
 
@@ -313,7 +329,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       await rt.tick();
       expect(groupEdits().at(-1)!.payload.caption).toContain('🏁 <b>Closed without bids</b>');
       expect(groupEdits().at(-1)!.payload.reply_markup).toBeUndefined();
-      expect(tg.callsTo('sendMessage', GROUP).at(-1)!.payload.text).toBe('🏁 “Leica M3” closed without bids.');
+      expect(tg.callsTo('sendAnimation', GROUP).at(-1)!.payload.caption).toBe('🏁 “Leica M3” closed without bids.');
       expect(dmsTo(ADMIN_ID).at(-1)!.payload.text).toBe(`🏁 Lot #${l.id} “Leica M3” closed without bids.`);
     });
 
@@ -348,7 +364,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       ({ tg, rt } = testRuntime(prisma, { now }));
       await rt.tick();
       expect((await lot(expired.id)).status).toBe('closed');
-      expect(tg.callsTo('sendMessage', GROUP)[0].payload.text).toContain('goes to @alice for <b>$105</b>');
+      expect(tg.callsTo('sendAnimation', GROUP)[0].payload.caption).toContain('goes to @alice for <b>$105</b>');
       expect((await lot(running.id)).status).toBe('live');
       nowMs += 3_400;
       await rt.tick();
@@ -361,7 +377,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       await bob().text('/start');
       await bid(bob(), l, 105_00);
       let fail = true;
-      tg.onCall = (c) => (fail && c.method === 'sendMessage' && c.payload.chat_id === GROUP ? { error_code: 500, description: 'Internal Server Error' } : undefined);
+      tg.onCall = (c) => (fail && c.method === 'sendAnimation' && c.payload.chat_id === GROUP ? { error_code: 500, description: 'Internal Server Error' } : undefined);
       nowMs = l.endsAt.getTime();
       await rt.tick();
       await rt.tick();
