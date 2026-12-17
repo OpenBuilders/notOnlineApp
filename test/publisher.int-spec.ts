@@ -43,30 +43,27 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
   const publishNow = (over: Partial<NewAuctionInput> = {}) => auctions.create(wizardLot(over), 'publish', new Date(nowMs));
   const dmsTo = (id: number) => tg.callsTo('sendMessage', id).map((c) => c.payload.text as string);
 
-  it('posts ONE photo message (HTML caption + carousel + Bid button) to the group and goes live', async () => {
+  /** The lot message (text + buttons) posted to the group. */
+  const groupPosts = () => tg.callsTo('sendMessage', GROUP);
+
+  it('posts the photos as an album, then the lot text with the Bid button, and goes live', async () => {
     const lot = await publishNow();
     expect(await publisher.runOnce()).toBe(1);
 
     const toGroup = tg.calls.filter((c) => c.payload.chat_id === GROUP);
-    expect(toGroup.map((c) => c.method)).toEqual(['sendPhoto']);
-    const post = toGroup[0].payload;
-    expect(post.photo).toBe('ph-1');
+    expect(toGroup.map((c) => c.method)).toEqual(['sendMediaGroup', 'sendMessage']);
+    expect(toGroup[0].payload.media).toEqual([{ type: 'photo', media: 'ph-1' }, { type: 'photo', media: 'ph-2' }]);
+    const post = toGroup[1].payload;
     expect(post.parse_mode).toBe('HTML');
-    expect(post.caption).toBe(
+    expect(post.link_preview_options).toEqual({ is_disabled: true });
+    expect(post.text).toBe(
       ['<b>Leica M3</b>', '<i>Year:</i> 1957 · <a href="https://example.com/1">details</a>', '', '<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Starting price: <b>$100</b>', '<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> No bids yet',
         '<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>1d</b>'].join('\n'),
     );
-    expect(post.reply_markup.inline_keyboard).toEqual([
-      [
-        { text: '◀', callback_data: `pic:${lot.id}:1` },
-        { text: '1/2', callback_data: `pic:${lot.id}:0` },
-        { text: '▶', callback_data: `pic:${lot.id}:1` },
-      ],
-      [{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }],
-    ]);
+    expect(post.reply_markup.inline_keyboard).toEqual([[{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }]]);
 
     const live = await prisma.auction.findUniqueOrThrow({ where: { id: lot.id } });
-    expect(live).toMatchObject({ status: 'live', chatId: BigInt(GROUP), extensionCount: 0, shownImage: 0 });
+    expect(live).toMatchObject({ status: 'live', chatId: BigInt(GROUP), extensionCount: 0 });
     expect(live.endsAt!.getTime()).toBe(nowMs + 24 * 60 * MIN);
     expect(live.publishedAt!.getTime()).toBe(nowMs);
     expect(live.controlMessageId).toEqual(expect.any(Number));
@@ -79,54 +76,25 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
 
     // Exactly once
     expect(await publisher.runOnce()).toBe(0);
-    expect(tg.callsTo('sendPhoto', GROUP)).toHaveLength(1);
+    expect(tg.callsTo('sendMediaGroup', GROUP)).toHaveLength(1);
+    expect(groupPosts()).toHaveLength(1);
   });
 
-  it('a single photo has no carousel row, just the Bid button', async () => {
+  it('a single photo is sent as a plain photo, then the lot text', async () => {
     const lot = await publishNow({ images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }] });
     await publisher.runOnce();
-    expect(tg.callsTo('sendPhoto', GROUP)[0].payload.reply_markup.inline_keyboard).toEqual([
-      [{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }],
-    ]);
+    const toGroup = tg.calls.filter((c) => c.payload.chat_id === GROUP);
+    expect(toGroup.map((c) => c.method)).toEqual(['sendPhoto', 'sendMessage']);
+    expect(toGroup[0].payload).toEqual({ chat_id: GROUP, photo: 'ph-1' });
+    expect(toGroup[1].payload.reply_markup.inline_keyboard).toEqual([[{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }]]);
   });
 
-  it('carousel: ◀ / ▶ swap the photo in place through the edit queue; captions keep the shown photo', async () => {
-    const lot = await publishNow({
-      images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }, { fileId: 'ph-2', fileUniqueId: 'u2' }, { fileId: 'ph-3', fileUniqueId: 'u3' }],
-    });
+  it('old ◀ / ▶ photo buttons are answered as inactive', async () => {
+    const lot = await publishNow();
     await publisher.runOnce();
-    const live = (await auctions.findById(lot.id))!;
-    const msgId = live.controlMessageId!;
+    const msgId = (await auctions.findById(lot.id))!.controlMessageId!;
     const bob = tg.user(444_444, 'Bob');
-
-    // ◀ from photo 1 wraps to photo 3
-    expect(await bob.pressInGroup(GROUP, msgId, `pic:${lot.id}:2`)).toEqual({ callback_query_id: expect.any(String) });
-    await editQueue.processDue();
-    let media = tg.callsTo('editMessageMedia', GROUP);
-    expect(media).toHaveLength(1);
-    expect(media[0].payload).toMatchObject({ message_id: msgId, media: { type: 'photo', media: 'ph-3', parse_mode: 'HTML' } });
-    expect(media[0].payload.media.caption).toContain('<b>Leica M3</b>');
-    expect(media[0].payload.reply_markup.inline_keyboard[0]).toEqual([
-      { text: '◀', callback_data: `pic:${lot.id}:1` },
-      { text: '3/3', callback_data: `pic:${lot.id}:2` },
-      { text: '▶', callback_data: `pic:${lot.id}:0` },
-    ]);
-    expect((await auctions.findById(lot.id))!.shownImage).toBe(2);
-
-    // Tapping the counter (current photo) changes nothing
-    await bob.pressInGroup(GROUP, msgId, `pic:${lot.id}:2`);
-    await editQueue.processDue();
-    expect(tg.callsTo('editMessageMedia', GROUP)).toHaveLength(1);
-
-    // A later caption edit (bid/countdown) keeps photo 3 and its carousel row
-    await controlMessages.refresh((await auctions.findById(lot.id))!);
-    const cap = tg.callsTo('editMessageCaption', GROUP).at(-1)!.payload;
-    expect(cap.reply_markup.inline_keyboard[0][1].text).toBe('3/3');
-    expect(tg.callsTo('editMessageMedia', GROUP)).toHaveLength(1);
-
-    // Out of range / wrong message → inactive
-    expect((await bob.pressInGroup(GROUP, msgId, `pic:${lot.id}:7`))!.text).toBe('This button is no longer active.');
-    expect((await bob.pressInGroup(GROUP, msgId + 50, `pic:${lot.id}:0`))!.text).toBe('This button is no longer active.');
+    expect((await bob.pressInGroup(GROUP, msgId, `pic:${lot.id}:1`))!.text).toBe('This button is no longer active.');
     expect(tg.unansweredCallbacks()).toEqual([]);
   });
 
@@ -151,7 +119,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     expect(a.status).toBe('live');
     expect(a.endsAt!.getTime()).toBe(ends.getTime());
     expect(a.images[0]).toMatchObject({ fileId: expect.stringMatching(/^tg-file-/), sourceUrl: 'https://cdn.example.com/a.jpg' });
-    expect(tg.callsTo('sendPhoto', GROUP)[0].payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>3h</b>');
+    expect(groupPosts()[0].payload.text).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>3h</b>');
     expect(dmsTo(ADMIN_ID)).toHaveLength(1);
     expect(dmsTo(ADMIN_2)).toHaveLength(1);
   });
@@ -179,13 +147,13 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     const lot = await publishNow();
     let fail = true;
     tg.onCall = (c) =>
-      fail && c.method === 'sendPhoto' && c.payload.chat_id === GROUP
+      fail && c.method === 'sendMediaGroup' && c.payload.chat_id === GROUP
         ? { error_code: 403, description: 'Forbidden: bot is not a member of the supergroup chat' }
         : undefined;
 
     expect(await publisher.runOnce()).toBe(0);
-    expect(tg.callsTo('sendPhoto', GROUP)).toHaveLength(1);
-    expect(tg.callsTo('deleteMessages', GROUP)).toHaveLength(0); // one message: nothing half-posted
+    expect(tg.callsTo('sendMediaGroup', GROUP)).toHaveLength(1);
+    expect(tg.callsTo('deleteMessages', GROUP)).toHaveLength(0); // nothing got posted
     let a = (await auctions.findById(lot.id))!;
     expect(a).toMatchObject({ status: 'scheduled', publishedAt: null, controlMessageId: null });
     expect(dmsTo(ADMIN_ID)).toEqual([
@@ -194,11 +162,11 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     ]);
 
     expect(await publisher.runOnce()).toBe(0); // within backoff: not even attempted
-    expect(tg.callsTo('sendPhoto', GROUP)).toHaveLength(1);
+    expect(tg.callsTo('sendMediaGroup', GROUP)).toHaveLength(1);
 
     nowMs += 31_000; // first backoff is 30s
     expect(await publisher.runOnce()).toBe(0);
-    expect(tg.callsTo('sendPhoto', GROUP)).toHaveLength(2);
+    expect(tg.callsTo('sendMediaGroup', GROUP)).toHaveLength(2);
     expect(dmsTo(ADMIN_ID)).toHaveLength(1); // not re-notified
 
     fail = false;
@@ -207,6 +175,26 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     a = (await auctions.findById(lot.id))!;
     expect(a.status).toBe('live');
     expect(dmsTo(ADMIN_ID)).toHaveLength(2); // + "is live"
+  });
+
+  it('if the lot text fails after the album went out, the album is removed and the lot retried', async () => {
+    const lot = await publishNow();
+    let fail = true;
+    tg.onCall = (c) =>
+      fail && c.method === 'sendMessage' && c.payload.chat_id === GROUP
+        ? { error_code: 400, description: 'Bad Request: something broke' }
+        : undefined;
+    expect(await publisher.runOnce()).toBe(0);
+    const album = tg.callsTo('sendMediaGroup', GROUP);
+    expect(album).toHaveLength(1);
+    const del = tg.callsTo('deleteMessages', GROUP);
+    expect(del).toHaveLength(1);
+    expect(del[0].payload.message_ids).toHaveLength(2);
+    expect((await auctions.findById(lot.id))!).toMatchObject({ status: 'scheduled', publishedAt: null, controlMessageId: null });
+
+    fail = false;
+    nowMs += 31_000;
+    expect(await publisher.runOnce()).toBe(1);
   });
 
   it('honours Telegram retry_after (429)', async () => {
@@ -219,7 +207,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     await publisher.runOnce();
     nowMs += 60_000; // past the 30s backoff, but not past retry_after
     await publisher.runOnce();
-    expect(tg.callsTo('sendPhoto', GROUP)).toHaveLength(1);
+    expect(tg.callsTo('sendMediaGroup', GROUP)).toHaveLength(1);
     fail = false;
     nowMs += 61_000;
     expect(await publisher.runOnce()).toBe(1);
@@ -228,13 +216,13 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
   it('a lot cancelled while it is being posted is taken down', async () => {
     const lot = await publishNow();
     tg.onCall = async (c) => {
-      if (c.method === 'sendPhoto' && c.payload.chat_id === GROUP) await auctions.cancel(lot.id);
+      if (c.method === 'sendMessage' && c.payload.chat_id === GROUP) await auctions.cancel(lot.id);
     };
     expect(await publisher.runOnce()).toBe(0);
     expect((await auctions.findById(lot.id))!.status).toBe('cancelled');
     const del = tg.callsTo('deleteMessages', GROUP);
     expect(del).toHaveLength(1);
-    expect(del[0].payload.message_ids).toHaveLength(1); // the single lot post
+    expect(del[0].payload.message_ids).toHaveLength(3); // both photos + the lot text
     expect(dmsTo(ADMIN_ID)).toEqual([]);
   });
 
@@ -253,18 +241,11 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     await admin.text(`/cancel ${lot.id}`);
     await admin.press(`adm:cancel:${lot.id}`);
 
-    const edit = tg.callsTo('editMessageCaption', GROUP);
+    const edit = tg.callsTo('editMessageText', GROUP);
     expect(edit).toHaveLength(1);
     expect(edit[0].payload).toMatchObject({ message_id: live.controlMessageId, parse_mode: 'HTML' });
-    expect(edit[0].payload.caption).toContain('✖️ <b>Auction cancelled</b>');
-    // Bid button gone; the photo carousel stays
-    expect(edit[0].payload.reply_markup.inline_keyboard).toEqual([
-      [
-        { text: '◀', callback_data: `pic:${lot.id}:1` },
-        { text: '1/2', callback_data: `pic:${lot.id}:0` },
-        { text: '▶', callback_data: `pic:${lot.id}:1` },
-      ],
-    ]);
+    expect(edit[0].payload.text).toContain('✖️ <b>Auction cancelled</b>');
+    expect(edit[0].payload.reply_markup).toBeUndefined(); // Bid button gone
     expect(dmsTo(ADMIN_ID).at(-1)).toBe(`✖️ Lot #${lot.id} cancelled. The group post now shows it as cancelled.`);
     expect(tg.unansweredCallbacks()).toEqual([]);
   });
@@ -273,12 +254,12 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     const lot = await publishNow();
     await publisher.runOnce();
     tg.onCall = (c) =>
-      c.method === 'editMessageCaption'
+      c.method === 'editMessageText'
         ? { error_code: 400, description: 'Bad Request: message is not modified: specified new message content and reply markup are exactly the same' }
         : undefined;
     const editor = new ControlMessageEditor(tg.bot.api, () => new Date(nowMs));
     await expect(editor.refresh((await auctions.findById(lot.id))!)).resolves.toBeUndefined();
-    tg.onCall = (c) => (c.method === 'editMessageCaption' ? { error_code: 400, description: 'Bad Request: message to edit not found' } : undefined);
+    tg.onCall = (c) => (c.method === 'editMessageText' ? { error_code: 400, description: 'Bad Request: message to edit not found' } : undefined);
     await expect(editor.refresh((await auctions.findById(lot.id))!)).rejects.toThrow(/message to edit not found/);
   });
 });

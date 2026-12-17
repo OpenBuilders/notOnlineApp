@@ -43,9 +43,7 @@ export function buildRuntime(prisma: PrismaService, o: RuntimeOptions) {
   const users = new UsersService(prisma);
   const auctions = new AuctionsService(prisma);
   const notifier = new Notifier(bot.api, logger, (telegramId) => users.setHasStartedBot(telegramId, false));
-  const controlMessages = new ControlMessageEditor(bot.api, now, async (imageId, photo) => {
-    await prisma.auctionImage.update({ where: { id: imageId }, data: photo });
-  });
+  const controlMessages = new ControlMessageEditor(bot.api, now);
   const editQueue = new EditQueue({
     load: (id) => auctions.findById(id),
     editor: controlMessages,

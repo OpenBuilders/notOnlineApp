@@ -29,6 +29,9 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
   afterEach(() => expect(tg.unansweredCallbacks()).toEqual([]));
 
   const lastText = () => tg.takeTexts().at(-1) ?? '';
+  /** The preview's lot message (text + Bid button). */
+  const lotMessage = (calls: { method: string; payload: any }[]) =>
+    calls.find((c) => c.method === 'sendMessage' && c.payload.reply_markup?.inline_keyboard?.flat().some((b: any) => b.callback_data === 'wiz:preview:bid'))!;
 
   async function walkToPreview(opts: { photos?: string[] } = {}) {
     await admin.text('/new');
@@ -55,12 +58,13 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
 
     const preview = tg.take();
     const methods = preview.map((c) => c.method);
-    expect(methods).not.toContain('sendMediaGroup'); // one message, not an album
     expect(methods).not.toContain('sendSticker');
-    const control = preview.find((c) => c.method === 'sendPhoto')!;
-    expect(control.payload.photo).toBe('photo-A'); // largest size of the first photo
+    const album = preview.find((c) => c.method === 'sendMediaGroup')!;
+    expect(album.payload.media).toEqual([{ type: 'photo', media: 'photo-A' }, { type: 'photo', media: 'photo-B' }]);
+    const control = lotMessage(preview);
+    expect(preview.indexOf(control)).toBeGreaterThan(preview.indexOf(album)); // text below the photos
     expect(control.payload.parse_mode).toBe('HTML');
-    expect(control.payload.caption).toBe(
+    expect(control.payload.text).toBe(
       [
         '<b>Leica M3 &lt;1957&gt;</b>',
         'By <a href="https://leitz.example">Leitz</a>',
@@ -69,19 +73,8 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
       ].join('\n'),
     );
     expect(control.payload.reply_markup.inline_keyboard).toEqual([
-      [
-        { text: '◀', callback_data: 'wiz:pic:1' },
-        { text: '1/2', callback_data: 'wiz:pic:0' },
-        { text: '▶', callback_data: 'wiz:pic:1' },
-      ],
       [{ text: 'Bid $105', callback_data: 'wiz:preview:bid' }], // first bid follows the step rule
     ]);
-
-    // The carousel works in the preview too
-    await admin.press('wiz:pic:1');
-    const swap = tg.take().find((c) => c.method === 'editMessageMedia')!;
-    expect(swap.payload.media).toMatchObject({ type: 'photo', media: 'photo-B', caption: control.payload.caption });
-    expect(swap.payload.reply_markup.inline_keyboard[0][1].text).toBe('2/2');
 
     await admin.press('wiz:preview:bid');
     expect(tg.take().find((c) => c.method === 'answerCallbackQuery')!.payload.text).toMatch(/preview/i);
@@ -109,9 +102,7 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     await walkToPreview({ photos: ['p1', 'p2', 'p3', 'p4', 'p5'] });
     const preview = tg.take();
     expect(preview.some((c) => c.method === 'sendSticker')).toBe(false);
-    const post = preview.find((c) => c.method === 'sendPhoto')!;
-    expect(post.payload.photo).toBe('p1');
-    expect(post.payload.reply_markup.inline_keyboard[0][1].text).toBe('1/5');
+    expect(preview.find((c) => c.method === 'sendMediaGroup')!.payload.media.map((m: any) => m.media)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
 
     const before = Date.now();
     await admin.press('wiz:publish');
@@ -147,9 +138,11 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     await admin.text('tomorrow');
     expect(lastText()).toMatch(/duration like/);
     await admin.text('90m');
-    const control = tg.take().find((c) => c.method === 'sendPhoto')!;
-    expect(control.payload.caption).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Starting price: <b>$1,250.50</b>');
-    expect(control.payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Runs for <b>1h 30m</b>');
+    const calls = tg.take();
+    expect(calls.find((c) => c.method === 'sendPhoto')!.payload.photo).toBe('x'); // one photo: no album
+    const control = lotMessage(calls);
+    expect(control.payload.text).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Starting price: <b>$1,250.50</b>');
+    expect(control.payload.text).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Runs for <b>1h 30m</b>');
     expect(control.payload.reply_markup.inline_keyboard[0][0].text).toBe('Bid $1,400'); // 1375.55 → $50 step
     await admin.press('wiz:cancel');
     expect(lastText()).toBe('Cancelled. Nothing was saved.');

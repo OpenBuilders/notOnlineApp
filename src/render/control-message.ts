@@ -75,74 +75,33 @@ export function renderCancelledText(v: LotView): string {
 
 export type ControlStatus = 'draft' | 'scheduled' | 'live' | 'closed' | 'cancelled';
 
-/** Which photo of how many the post shows; drives the ◀ i/n ▶ carousel row. */
-export interface Gallery {
-  index: number;
-  count: number;
-}
-
 export interface RenderedControl {
-  /** HTML caption of the lot's photo message. */
+  /** HTML text of the lot message (sent below the photos). */
   text: string;
   /** Absent → the message has no buttons (editing without reply_markup removes them). */
   keyboard?: InlineKeyboard;
 }
 
 /**
- * The lot post in the group, by status: one photo message whose caption is the lot text.
- * Every status keeps the photo carousel (if there are several photos); only `live` has a Bid button.
+ * The lot message in the group (below the photos), by status. Only `live` has a Bid button.
  */
-export function renderControl(
-  auctionId: number,
-  status: ControlStatus,
-  v: LotView,
-  now: Date,
-  gallery: Gallery = { index: 0, count: 1 },
-): RenderedControl {
-  const nav = (kb: InlineKeyboard) => addGalleryRow(kb, gallery, (i) => galleryCallbackData(auctionId, i));
+export function renderControl(auctionId: number, status: ControlStatus, v: LotView, now: Date): RenderedControl {
   switch (status) {
     case 'live':
-      return {
-        text: renderControlText(v, now),
-        keyboard: addBidButton(nav(new InlineKeyboard()), v, bidCallbackData(auctionId, nextPriceCents(v))),
-      };
+      return { text: renderControlText(v, now), keyboard: renderBidKeyboard(v, bidCallbackData(auctionId, nextPriceCents(v))) };
     case 'closed':
-      return { text: renderClosedText(v), keyboard: emptyToUndefined(nav(new InlineKeyboard())) };
+      return { text: renderClosedText(v) };
     case 'cancelled':
-      return { text: renderCancelledText(v), keyboard: emptyToUndefined(nav(new InlineKeyboard())) };
+      return { text: renderCancelledText(v) };
     default:
-      return { text: renderControlText(v, now), keyboard: emptyToUndefined(nav(new InlineKeyboard())) };
+      return { text: renderControlText(v, now) };
   }
 }
-
-const emptyToUndefined = (kb: InlineKeyboard) => (kb.inline_keyboard.flat().length ? kb : undefined);
 
 /** callback_data carries the price the user saw, so a stale press can be rejected. */
 export const bidCallbackData = (auctionId: number, expectedCents: number) => `bid:${auctionId}:${expectedCents}`;
 export const BID_CALLBACK_RE = /^bid:(\d+):(\d+)$/;
 
-/** Carousel buttons carry the photo index to show. */
-export const galleryCallbackData = (auctionId: number, index: number) => `pic:${auctionId}:${index}`;
-export const GALLERY_CALLBACK_RE = /^pic:(\d+):(\d+)$/;
-
-/** Wrap-around index of the photo ◀ / ▶ lead to. */
-export const galleryStep = (g: Gallery, delta: 1 | -1) => (g.index + delta + g.count) % g.count;
-
-/** ◀ i/n ▶ row (nothing for a single photo). The counter re-shows the current photo (no-op). */
-export function addGalleryRow(kb: InlineKeyboard, g: Gallery, data: (index: number) => string): InlineKeyboard {
-  if (g.count < 2) return kb;
-  return kb
-    .text('◀', data(galleryStep(g, -1)))
-    .text(`${g.index + 1}/${g.count}`, data(g.index))
-    .text('▶', data(galleryStep(g, 1)));
-}
-
-export function addBidButton(kb: InlineKeyboard, v: LotView, callbackData: string): InlineKeyboard {
-  const rows = kb.inline_keyboard;
-  if (rows.length && rows[rows.length - 1].length) kb.row(); // own row, below the carousel
-  return kb.text(`Bid ${formatUsd(nextPriceCents(v))}`, callbackData);
-}
-
 export function renderBidKeyboard(v: LotView, callbackData: string): InlineKeyboard {
-  return addBidButton(new InlineKeyboard(), v, callbackData);
+  return new InlineKeyboard().text(`Bid ${formatUsd(nextPriceCents(v))}`, callbackData);
 }

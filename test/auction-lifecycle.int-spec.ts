@@ -58,7 +58,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
   const bid = (u: ReturnType<typeof alice>, lot: { id: number; controlId: number }, expectedCents: number) =>
     u.pressInGroup(GROUP, lot.controlId, `bid:${lot.id}:${expectedCents}`);
   const lot = (id: number) => prisma.auction.findUniqueOrThrow({ where: { id }, include: { leader: true } });
-  const groupEdits = () => tg.callsTo('editMessageCaption', GROUP);
+  const groupEdits = () => tg.callsTo('editMessageText', GROUP);
   const dmsTo = (id: number) => tg.callsTo('sendMessage', id);
 
   describe('bidding', () => {
@@ -79,7 +79,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       await rt.editQueue.processDue();
       const [edit] = groupEdits();
       expect(edit.payload.message_id).toBe(l.controlId);
-      expect(edit.payload.caption).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Current bid: <b>$105</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Leader: @alice · 1 bid');
+      expect(edit.payload.text).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Current bid: <b>$105</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Leader: @alice · 1 bid');
       expect(edit.payload.reply_markup.inline_keyboard[0][0]).toEqual({ text: 'Bid $115', callback_data: `bid:${l.id}:11500` });
     });
 
@@ -241,17 +241,17 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       expect(await editsAfter(0)).toBe(1); // first tick after (re)start
       expect(await editsAfter(30_000)).toBe(0);
       expect(await editsAfter(30_000)).toBe(1);
-      expect(groupEdits().at(-1)!.payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>59m</b>');
+      expect(groupEdits().at(-1)!.payload.text).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>59m</b>');
 
       nowMs = l.endsAt.getTime() - 50_000; // last minute
       expect(await editsAfter(0)).toBe(1);
-      expect(groupEdits().at(-1)!.payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>50s</b>');
+      expect(groupEdits().at(-1)!.payload.text).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>50s</b>');
       expect(await editsAfter(5_000)).toBe(0);
       expect(await editsAfter(5_000)).toBe(1); // 10s cadence
       nowMs = l.endsAt.getTime() - 14_000; // last 15s
       expect(await editsAfter(0)).toBe(1);
       expect(await editsAfter(5_000)).toBe(1); // 5s cadence
-      expect(groupEdits().at(-1)!.payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>9s</b>');
+      expect(groupEdits().at(-1)!.payload.text).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>9s</b>');
     });
 
     it('respects the per-group edit budget across lots', async () => {
@@ -292,7 +292,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
 
       const final = groupEdits().at(-1)!.payload;
       expect(final.message_id).toBe(l.controlId);
-      expect(final.caption).toContain('🏁 <b>Sold for $135</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @bob · 4 bids');
+      expect(final.text).toContain('🏁 <b>Sold for $135</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @bob · 4 bids');
       expect(final.reply_markup).toBeUndefined();
 
       const announce = tg.callsTo('sendAnimation', GROUP).at(-1)!;
@@ -327,7 +327,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       await rt.tick();
       nowMs += 3_400;
       await rt.tick();
-      expect(groupEdits().at(-1)!.payload.caption).toContain('🏁 <b>Closed without bids</b>');
+      expect(groupEdits().at(-1)!.payload.text).toContain('🏁 <b>Closed without bids</b>');
       expect(groupEdits().at(-1)!.payload.reply_markup).toBeUndefined();
       expect(tg.callsTo('sendAnimation', GROUP).at(-1)!.payload.caption).toBe('🏁 “Leica M3” closed without bids.');
       expect(dmsTo(ADMIN_ID).at(-1)!.payload.text).toBe(`🏁 Lot #${l.id} “Leica M3” closed without bids.`);
