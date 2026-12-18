@@ -60,8 +60,6 @@ model Auction {
   // Group messages
   chatId           BigInt? @map("chat_id")
   controlMessageId Int?    @map("control_message_id")
-  /// Index of the photo the lot post currently shows (photo carousel).
-  shownImage       Int     @default(0) @map("shown_image") @db.UnsignedTinyInt
   resultMessageId  Int?    @map("result_message_id")
 
   /// Admin who created the lot via the wizard; null for lots inserted directly into the DB.

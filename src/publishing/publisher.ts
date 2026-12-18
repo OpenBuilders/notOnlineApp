@@ -11,7 +11,6 @@ import { deleteMessagesQuietly, sendLotPost } from '../bot/lot-post';
 import type { Notifier } from '../bot/notifier';
 import type { PrismaService } from '../prisma/prisma.service';
 import { renderControl } from '../render/control-message';
-import { galleryOf } from '../auctions/auctions.service';
 
 export interface PublisherDeps {
   prisma: PrismaService;
@@ -35,9 +34,9 @@ const BACKOFF_MAX_MS = 10 * 60_000;
  * Posts due `scheduled` lots to the group and turns them `live`.
  *
  * Exactly-once posting: a lot is claimed by setting published_at (conditional UPDATE), posted,
- * then finalised with another conditional UPDATE (status still scheduled). The post is a single
- * message, so a failed post leaves nothing behind; the claim is released for a retry with
- * backoff. If the lot was cancelled while posting, the fresh post is deleted.
+ * then finalised with another conditional UPDATE (status still scheduled). A failed post leaves
+ * nothing behind (sendLotPost removes the photos if the text message fails); the claim is
+ * released for a retry with backoff. If the lot was cancelled while posting, the fresh post is deleted.
  */
 export class Publisher {
   private readonly now: () => Date;
@@ -109,12 +108,12 @@ export class Publisher {
 
     const endsAt = a.endsAt ?? new Date(now.getTime() + a.durationMinutes * 60_000);
     const view = { ...toLotView(a), endsAt };
-    const control = renderControl(a.id, AuctionStatus.live, view, now, galleryOf({ shownImage: 0, images: a.images }));
+    const control = renderControl(a.id, AuctionStatus.live, view, now);
 
     let posted;
     try {
       posted = await sendLotPost(api, groupChatId, {
-        image: a.images[0],
+        images: a.images,
         text: control.text,
         keyboard: control.keyboard,
       });
@@ -152,16 +151,20 @@ export class Publisher {
           endsAt,
           chatId: BigInt(groupChatId),
           controlMessageId: posted.messageId,
-          shownImage: 0,
         },
       });
       if (r.count !== 1) return false;
+      // Cache the Telegram file_ids of photos sent by URL.
+      for (const [i, im] of a.images.entries()) {
+        const photo = posted.photos[i];
+        if (!im.fileId && photo) await tx.auctionImage.update({ where: { id: im.id }, data: photo });
+      }
       return true;
     });
 
     if (!finalised) {
       // Cancelled (or otherwise changed) while we were posting — take the post down.
-      await deleteMessagesQuietly(api, groupChatId, [posted.messageId]);
+      await deleteMessagesQuietly(api, groupChatId, [...posted.photoMessageIds, posted.messageId]);
       logger.warn({ auctionId: id }, 'lot changed while posting; post removed');
       return false;
     }

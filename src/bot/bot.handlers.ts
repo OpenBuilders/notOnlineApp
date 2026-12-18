@@ -11,7 +11,7 @@ import { AuctionStatus } from '../generated/prisma/client';
 import { messageLink } from '../common/message-link';
 import { fromDbId } from '../common/telegram-id';
 import { EDIT_PRIORITY } from '../live/edit-queue';
-import { BID_CALLBACK_RE, GALLERY_CALLBACK_RE, bidCallbackData, leaderName } from '../render/control-message';
+import { BID_CALLBACK_RE, bidCallbackData, leaderName } from '../render/control-message';
 import type { BotContext } from './bot.context';
 import type { BotDeps } from './bot.deps';
 import { NEW_AUCTION, newAuctionConversation } from './wizard/new-auction.conversation';
@@ -44,7 +44,7 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
   bot.use(conversations());
 
   registerBidHandler(bot, deps);
-  registerGalleryHandler(bot, deps);
+  registerRetiredButtons(bot);
 
   const pm = bot.chatType('private');
 
@@ -262,28 +262,7 @@ function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
   });
 }
 
-/**
- * Photo carousel under a lot in the group: `pic:<auctionId>:<index>`. The wanted photo is stored
- * on the lot and the swap goes through the edit queue, so carousel taps share the group's edit
- * budget with bids and the countdown instead of exhausting it.
- */
-function registerGalleryHandler(bot: Bot<BotContext>, deps: BotDeps) {
-  bot.callbackQuery(GALLERY_CALLBACK_RE, async (ctx) => {
-    const auctionId = Number(ctx.match[1]);
-    const index = Number(ctx.match[2]);
-    try {
-      const a = await deps.auctions.findById(auctionId);
-      const msg = ctx.callbackQuery.message;
-      if (!a || a.chatId === null || !msg || a.controlMessageId !== msg.message_id || index >= a.images.length) {
-        return await ctx.answerCallbackQuery({ text: 'This button is no longer active.' });
-      }
-      await ctx.answerCallbackQuery();
-      if (await deps.auctions.showImage(auctionId, index)) {
-        deps.editQueue.enqueue(fromDbId(a.chatId), auctionId, EDIT_PRIORITY.bid);
-      }
-    } catch (err) {
-      deps.logger.error({ auctionId, index, err }, 'photo carousel failed');
-      await ctx.answerCallbackQuery().catch(() => undefined);
-    }
-  });
+/** ◀ / ▶ photo buttons on lot posts from before the album layout: answer, so the tap doesn't hang. */
+function registerRetiredButtons(bot: Bot<BotContext>) {
+  bot.callbackQuery(/^pic:/, (ctx) => ctx.answerCallbackQuery({ text: 'This button is no longer active.' }));
 }

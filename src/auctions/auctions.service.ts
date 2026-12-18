@@ -1,7 +1,7 @@
 import { fromCents, toCents } from '../common/money';
 import { AuctionStatus, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import type { Gallery, LotView } from '../render/control-message';
+import type { LotView } from '../render/control-message';
 import {
   AuctionImageUploadError,
   type AuctionImageStorage,
@@ -25,11 +25,8 @@ export interface NewAuctionInput {
 
 const CANCELLABLE: AuctionStatus[] = [AuctionStatus.draft, AuctionStatus.scheduled, AuctionStatus.live];
 
-/** What rendering a lot post needs: the leader and the photos (for the carousel). */
-const withLeader = {
-  leader: true,
-  images: { orderBy: { position: 'asc' } },
-} satisfies Prisma.AuctionInclude;
+/** What rendering a lot message needs: the leader. */
+const withLeader = { leader: true } satisfies Prisma.AuctionInclude;
 export type AuctionWithLeader = Prisma.AuctionGetPayload<{ include: typeof withLeader }>;
 
 export type CancelResult =
@@ -116,12 +113,6 @@ export class AuctionsService {
     return r.count === 1;
   }
 
-  /** Set the photo the lot post should show. Returns false if it already shows that one. */
-  async showImage(id: number, index: number): Promise<boolean> {
-    const r = await this.prisma.auction.updateMany({ where: { id, shownImage: { not: index } }, data: { shownImage: index } });
-    return r.count === 1;
-  }
-
   async cancel(id: number, now = new Date()): Promise<CancelResult> {
     const a = await this.findById(id);
     if (!a) return { ok: false, reason: 'not_found' };
@@ -148,10 +139,4 @@ export function toLotView(a: AuctionWithLeader): LotView {
     endsAt: a.endsAt,
     durationMinutes: a.durationMinutes,
   };
-}
-
-/** Carousel position of a lot post (index clamped, in case images changed in the DB). */
-export function galleryOf(a: { shownImage: number; images: unknown[] }): Gallery {
-  const count = Math.max(a.images.length, 1);
-  return { index: Math.min(a.shownImage, count - 1), count };
 }

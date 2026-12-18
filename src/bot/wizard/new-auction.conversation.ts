@@ -10,17 +10,10 @@ import {
   parseStepPct,
   Parsed,
 } from '../../domain/parsers';
-import {
-  addBidButton,
-  addGalleryRow,
-  Gallery,
-  LotView,
-  nextPriceCents,
-  renderControlText,
-} from '../../render/control-message';
+import { LotView, nextPriceCents, renderBidKeyboard, renderControlText } from '../../render/control-message';
 import type { BotDeps } from '../bot.deps';
 import type { WizardContext, WizardConversation } from '../bot.context';
-import { sendLotPost, showLotPhoto } from '../lot-post';
+import { sendLotPost } from '../lot-post';
 
 export const NEW_AUCTION = 'newAuction';
 
@@ -34,7 +27,6 @@ const CB = {
   imagesDone: 'wiz:images:done',
   skip: (step: string) => `wiz:${step}:skip`,
   previewBid: 'wiz:preview:bid',
-  previewPic: (i: number) => `wiz:pic:${i}`,
   publish: 'wiz:publish',
   draft: 'wiz:draft',
   cancel: 'wiz:cancel',
@@ -192,14 +184,11 @@ export function newAuctionConversation(deps: BotDeps) {
       durationMinutes,
     };
     await ctx.reply('👀 <b>Preview</b> — this is how the lot will look in the group:', html);
-    const previewText = renderControlText(view, new Date(await conversation.now()));
-    const previewPost = (g: Gallery) => ({
-      image: images[g.index],
-      text: previewText,
-      keyboard: addBidButton(addGalleryRow(new InlineKeyboard(), g, CB.previewPic), view, CB.previewBid),
+    await sendLotPost(ctx.api, ctx.chat!.id, {
+      images,
+      text: renderControlText(view, new Date(await conversation.now())),
+      keyboard: renderBidKeyboard(view, CB.previewBid),
     });
-    let shown = 0;
-    const preview = await sendLotPost(ctx.api, ctx.chat!.id, previewPost({ index: 0, count: images.length }));
     await ctx.reply(
       `First bid: <b>${formatUsd(nextPriceCents(view))}</b>. Publish it now, or save it as a draft for later?`,
       {
@@ -215,16 +204,6 @@ export function newAuctionConversation(deps: BotDeps) {
     for (;;) {
       const u = await conversation.wait();
       const data = u.callbackQuery?.data;
-      const pic = /^wiz:pic:(\d+)$/.exec(data ?? '');
-      if (pic) {
-        await u.answerCallbackQuery();
-        const index = Number(pic[1]);
-        if (index !== shown && index < images.length) {
-          shown = index;
-          await showLotPhoto(ctx.api, ctx.chat!.id, preview.messageId, previewPost({ index, count: images.length }));
-        }
-        continue;
-      }
       if (data === CB.previewBid) {
         await u.answerCallbackQuery({ text: 'This is a preview. Bidding opens once the lot is published.' });
         continue;
