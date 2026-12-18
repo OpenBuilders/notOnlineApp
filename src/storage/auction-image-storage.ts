@@ -35,8 +35,8 @@ export type SpacesAuctionImageStorageConfig = {
 };
 
 export class AuctionImageUploadError extends Error {
-  constructor() {
-    super('Could not upload auction image');
+  constructor(reason = 'Unknown storage error') {
+    super(`Could not upload auction image: ${reason}`);
     this.name = 'AuctionImageUploadError';
   }
 }
@@ -113,8 +113,11 @@ export class SpacesAuctionImageStorage implements AuctionImageStorage {
         }),
       );
       return { key, sourceUrl: `${this.cdnBase}/${key}` };
-    } catch {
-      throw new AuctionImageUploadError();
+    } catch (error) {
+      // The reason is logged for operators; the wizard intentionally gives the admin a generic
+      // Telegram message and never exposes storage details or credentials.
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new AuctionImageUploadError(reason.replaceAll(this.config.botToken, '[redacted]'));
     }
   }
 
