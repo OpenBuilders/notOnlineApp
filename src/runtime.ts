@@ -12,6 +12,7 @@ import type { PrismaService } from './prisma/prisma.service';
 import { ControlMessageEditor } from './publishing/control-message.editor';
 import { Publisher } from './publishing/publisher';
 import { UsersService } from './users/users.service';
+import type { AuctionImageStorage } from './storage/auction-image-storage';
 
 export interface RuntimeOptions {
   botToken: string;
@@ -23,6 +24,8 @@ export interface RuntimeOptions {
   now?: () => Date;
   /** Edit queue drains itself (true in the app; tests drive it via tick()). */
   autoDrain?: boolean;
+  /** Creates a storage adapter after the bot API is available. */
+  createImageStorage: (api: Bot<BotContext>['api']) => AuctionImageStorage;
 }
 
 export type Runtime = ReturnType<typeof buildRuntime>;
@@ -41,7 +44,7 @@ export function buildRuntime(prisma: PrismaService, o: RuntimeOptions) {
 
   const bot = new Bot<BotContext>(o.botToken, o.botConfig);
   const users = new UsersService(prisma);
-  const auctions = new AuctionsService(prisma);
+  const auctions = new AuctionsService(prisma, o.createImageStorage(bot.api));
   const notifier = new Notifier(bot.api, logger, (telegramId) => users.setHasStartedBot(telegramId, false));
   const controlMessages = new ControlMessageEditor(bot.api, now);
   const editQueue = new EditQueue({

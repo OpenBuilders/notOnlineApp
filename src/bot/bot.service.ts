@@ -4,6 +4,7 @@ import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { Env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { buildRuntime, Runtime } from '../runtime';
+import { SpacesAuctionImageStorage } from '../storage/auction-image-storage';
 
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'my_chat_member'] as const;
 
@@ -29,6 +30,16 @@ export class BotService implements OnApplicationBootstrap, OnApplicationShutdown
       adminIds: cfg.get('ADMIN_IDS', { infer: true }),
       logger: logger.logger,
       botConfig: { client: { apiRoot: cfg.get('TELEGRAM_API_ROOT', { infer: true }) } },
+      createImageStorage: (api) =>
+        new SpacesAuctionImageStorage(api, {
+          botToken: cfg.get('BOT_TOKEN', { infer: true }),
+          telegramApiRoot: cfg.get('TELEGRAM_API_ROOT', { infer: true }),
+          accessKeyId: cfg.get('SPACES_ACCESS_KEY_ID', { infer: true }),
+          secretAccessKey: cfg.get('SPACES_SECRET_ACCESS_KEY', { infer: true }),
+          region: cfg.get('SPACES_REGION', { infer: true }),
+          bucket: cfg.get('SPACES_BUCKET', { infer: true }),
+          cdnBase: cfg.get('SPACES_CDN_BASE', { infer: true }),
+        }),
     });
   }
 

@@ -31,6 +31,12 @@ export const envSchema = z
     /** Optional: a self-hosted Bot API server (or a local fake for smoke tests). */
     TELEGRAM_API_ROOT: z.url().optional().or(z.literal('').transform(() => undefined)),
 
+    SPACES_ACCESS_KEY_ID: z.string().min(1),
+    SPACES_SECRET_ACCESS_KEY: z.string().min(1),
+    SPACES_REGION: z.string().min(1),
+    SPACES_BUCKET: z.string().min(1),
+    SPACES_CDN_BASE: z.url(),
+
     DB_HOST: z.string().default('localhost'),
     DB_PORT: z.coerce.number().int().positive().default(3306),
     DB_USER: z.string(),
