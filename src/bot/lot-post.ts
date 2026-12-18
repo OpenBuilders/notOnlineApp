@@ -1,8 +1,8 @@
 import { Api, InlineKeyboard, InputMediaBuilder } from 'grammy';
-import type { Message, PhotoSize } from 'grammy/types';
+import type { Message } from 'grammy/types';
 
 export interface LotPostImage {
-  fileId: string | null;
+  fileId?: string | null;
   sourceUrl?: string | null;
 }
 
@@ -16,16 +16,9 @@ export interface LotPost {
 
 export interface LotPostResult {
   messageId: number;
-  /** Largest size of the posted photo — to cache the file_id of an image sent by URL. */
-  photo: { fileId: string; fileUniqueId: string } | undefined;
 }
 
-export const largestPhoto = (sizes: PhotoSize[] | undefined) => {
-  const p = sizes?.[sizes.length - 1];
-  return p ? { fileId: p.file_id, fileUniqueId: p.file_unique_id } : undefined;
-};
-
-/** By file_id when known, otherwise by URL (lots inserted straight into the DB). */
+/** Telegram posts retain the original photo; public URLs are for the API and website. */
 export function photoSource(i: LotPostImage): string {
   const s = i.fileId ?? i.sourceUrl;
   if (!s) throw new Error('lot image has neither file_id nor source_url');
@@ -44,7 +37,7 @@ export async function sendLotPost(api: Api, chatId: number, post: LotPost): Prom
     parse_mode: 'HTML',
     reply_markup: post.keyboard,
   });
-  return { messageId: m.message_id, photo: largestPhoto(m.photo) };
+  return { messageId: m.message_id };
 }
 
 /** Swap the photo of a lot post (carousel), re-sending caption and keyboard with it. */

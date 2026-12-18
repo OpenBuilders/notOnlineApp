@@ -1,6 +1,7 @@
 import { InlineKeyboard } from 'grammy';
 import type { NewAuctionInput } from '../../auctions/auctions.service';
 import { formatUsd } from '../../common/money';
+import { AuctionImageUploadError } from '../../storage/auction-image-storage';
 import type { MessageEntity } from 'grammy/types';
 import {
   parseDurationMinutes,
@@ -239,16 +240,27 @@ export function newAuctionConversation(deps: BotDeps) {
         await u.answerCallbackQuery();
         await clearKeyboard(u);
         const from = u.from!;
-        const id = await conversation.external(async () => {
-          const creator = await deps.users.upsertFromTelegram(from, { hasStartedBot: true });
-          const input: NewAuctionInput = {
-            title, descriptionHtml, images, startPriceCents, bidStepPct, durationMinutes,
-            createdByUserId: creator.id,
-          };
-          const lot = await deps.auctions.create(input, mode);
-          deps.logger.info({ auctionId: lot.id, mode, adminId: from.id }, 'auction created via wizard');
-          return lot.id;
-        });
+        let id: number;
+        try {
+          id = await conversation.external(async () => {
+            const creator = await deps.users.upsertFromTelegram(from, { hasStartedBot: true });
+            const input: NewAuctionInput = {
+              title, descriptionHtml, images, startPriceCents, bidStepPct, durationMinutes,
+              createdByUserId: creator.id,
+            };
+            const lot = await deps.auctions.create(input, mode);
+            deps.logger.info({ auctionId: lot.id, mode, adminId: from.id }, 'auction created via wizard');
+            return lot.id;
+          });
+        } catch (error) {
+          deps.logger.error({ err: error, adminId: from.id }, 'auction image upload failed');
+          await u.reply(
+            error instanceof AuctionImageUploadError
+              ? '⚠️ Couldn’t upload the photos to image storage. The lot was not saved. Please try again.'
+              : '⚠️ Couldn’t save the lot. Please try again.',
+          );
+          return;
+        }
         await u.reply(
           mode === 'publish'
             ? `✅ Lot #${id} is scheduled and will be posted to the group shortly.`

@@ -12,6 +12,10 @@ const select = {
   bidStepPct: true,
   bidCount: true,
   endsAt: true,
+  images: {
+    select: { sourceUrl: true },
+    orderBy: { position: 'asc' },
+  },
 } satisfies Prisma.AuctionSelect;
 type Row = Prisma.AuctionGetPayload<{ select: typeof select }>;
 
@@ -25,6 +29,8 @@ export interface AuctionPriceDto {
   nextBidUsd: number | null;
   bidCount: number;
   endsAt: string | null;
+  /** Public source URLs, ordered for the product carousel. */
+  images: string[];
 }
 
 function toDto(a: Row): AuctionPriceDto {
@@ -37,6 +43,7 @@ function toDto(a: Row): AuctionPriceDto {
     nextBidUsd: a.status === AuctionStatus.live ? nextBidCents(cents, a.bidStepPct.toNumber()) / 100 : null,
     bidCount: a.bidCount,
     endsAt: a.endsAt?.toISOString() ?? null,
+    images: a.images.flatMap((image) => (image.sourceUrl ? [image.sourceUrl] : [])),
   };
 }
 

@@ -36,7 +36,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
   });
 
   const wizardLot = (over: Partial<NewAuctionInput> = {}): NewAuctionInput => ({
-    title: 'Leica M3', images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }, { fileId: 'ph-2', fileUniqueId: 'u2' }],
+    title: 'Leica M3', images: [{ sourceUrl: 'https://images.example/ph-1.jpg' }, { sourceUrl: 'https://images.example/ph-2.jpg' }],
     descriptionHtml: '<b>Leica M3</b>\n<i>Year:</i> 1957 · <a href="https://example.com/1">details</a>',
     startPriceCents: 100_00, bidStepPct: 5, durationMinutes: 24 * 60, createdByUserId: creatorId, ...over,
   });
@@ -50,7 +50,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     const toGroup = tg.calls.filter((c) => c.payload.chat_id === GROUP);
     expect(toGroup.map((c) => c.method)).toEqual(['sendPhoto']);
     const post = toGroup[0].payload;
-    expect(post.photo).toBe('ph-1');
+    expect(post.photo).toBe('https://images.example/ph-1.jpg');
     expect(post.parse_mode).toBe('HTML');
     expect(post.caption).toBe(
       ['<b>Leica M3</b>', '<i>Year:</i> 1957 · <a href="https://example.com/1">details</a>', '', '<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Starting price: <b>$100</b>', '<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> No bids yet',
@@ -83,7 +83,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
   });
 
   it('a single photo has no carousel row, just the Bid button', async () => {
-    const lot = await publishNow({ images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }] });
+    const lot = await publishNow({ images: [{ sourceUrl: 'https://images.example/ph-1.jpg' }] });
     await publisher.runOnce();
     expect(tg.callsTo('sendPhoto', GROUP)[0].payload.reply_markup.inline_keyboard).toEqual([
       [{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }],
@@ -92,7 +92,11 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
 
   it('carousel: ◀ / ▶ swap the photo in place through the edit queue; captions keep the shown photo', async () => {
     const lot = await publishNow({
-      images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }, { fileId: 'ph-2', fileUniqueId: 'u2' }, { fileId: 'ph-3', fileUniqueId: 'u3' }],
+      images: [
+        { sourceUrl: 'https://images.example/ph-1.jpg' },
+        { sourceUrl: 'https://images.example/ph-2.jpg' },
+        { sourceUrl: 'https://images.example/ph-3.jpg' },
+      ],
     });
     await publisher.runOnce();
     const live = (await auctions.findById(lot.id))!;
@@ -104,7 +108,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     await editQueue.processDue();
     let media = tg.callsTo('editMessageMedia', GROUP);
     expect(media).toHaveLength(1);
-    expect(media[0].payload).toMatchObject({ message_id: msgId, media: { type: 'photo', media: 'ph-3', parse_mode: 'HTML' } });
+    expect(media[0].payload).toMatchObject({ message_id: msgId, media: { type: 'photo', media: 'https://images.example/ph-3.jpg', parse_mode: 'HTML' } });
     expect(media[0].payload.media.caption).toContain('<b>Leica M3</b>');
     expect(media[0].payload.reply_markup.inline_keyboard[0]).toEqual([
       { text: '◀', callback_data: `pic:${lot.id}:1` },
@@ -138,7 +142,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     expect((await auctions.findById(lot.id))!.status).toBe('live');
   });
 
-  it('a lot inserted straight into the DB: image by URL (file_id cached), own ends_at kept, all admins told', async () => {
+  it('a lot inserted straight into the DB: image by URL, own ends_at kept, all admins told', async () => {
     const ends = new Date(nowMs + 3 * 60 * MIN);
     await prisma.$executeRaw`
       INSERT INTO auctions (id, status, title, start_price_usd, current_price_usd, starts_at, ends_at)
@@ -150,7 +154,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     const a = await prisma.auction.findUniqueOrThrow({ where: { id: 500 }, include: { images: true } });
     expect(a.status).toBe('live');
     expect(a.endsAt!.getTime()).toBe(ends.getTime());
-    expect(a.images[0]).toMatchObject({ fileId: expect.stringMatching(/^tg-file-/), sourceUrl: 'https://cdn.example.com/a.jpg' });
+    expect(a.images[0]).toMatchObject({ fileId: null, sourceUrl: 'https://cdn.example.com/a.jpg' });
     expect(tg.callsTo('sendPhoto', GROUP)[0].payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>3h</b>');
     expect(dmsTo(ADMIN_ID)).toHaveLength(1);
     expect(dmsTo(ADMIN_2)).toHaveLength(1);

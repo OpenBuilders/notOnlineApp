@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { AuctionsService } from '../src/auctions/auctions.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { AuctionImageUploadError, type AuctionImageStorage } from '../src/storage/auction-image-storage';
 import { UsersService } from '../src/users/users.service';
 import { testPrisma, truncateAll } from './harness/db';
 import { FakeTelegram, TEST_BOT_INFO } from './harness/fake-telegram';
@@ -33,7 +34,7 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
   async function walkToPreview(opts: { photos?: string[] } = {}) {
     await admin.text('/new');
     expect(tg.takeTexts().join('\n')).toContain('Step 1/5 · Photos');
-    for (const p of opts.photos ?? ['photo-A', 'photo-B']) await admin.photo(p, { media_group_id: 'album-1' });
+    for (const photo of opts.photos ?? ['photo-A', 'photo-B']) await admin.photo(photo, { media_group_id: 'album-1' });
     if ((opts.photos ?? ['a', 'b']).length < 5) await admin.press('wiz:images:done');
     expect(lastText()).toContain('Step 2/5 · Lot text');
     // Bold title, a link and a quote, as an admin would format them in Telegram.
@@ -99,8 +100,9 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     expect(lot.startPriceUsd.toString()).toBe('100');
     expect(lot.currentPriceUsd.toString()).toBe('100');
     expect(lot.bidStepPct.toString()).toBe('5');
-    expect(lot.images.map((i) => [i.position, i.fileId, i.fileUniqueId])).toEqual([
-      [0, 'photo-A', 'u-photo-A'], [1, 'photo-B', 'u-photo-B'],
+    expect(lot.images.map((i) => [i.position, i.sourceUrl, i.fileId, i.fileUniqueId])).toEqual([
+      [0, `https://images.example/spaces/test/auction/${lot.id}/0.jpg`, 'photo-A', 'u-photo-A'],
+      [1, `https://images.example/spaces/test/auction/${lot.id}/1.jpg`, 'photo-B', 'u-photo-B'],
     ]);
     expect(lot.createdBy).toMatchObject({ telegramId: BigInt(ADMIN_ID), username: 'ada_admin', hasStartedBot: true });
   });
@@ -194,7 +196,7 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
   it('admin commands: /publish, /list, /cancel <id> with confirmation', async () => {
     const creator = await new UsersService(prisma).upsertFromTelegram({ id: ADMIN_ID, first_name: 'Ada' });
     const input = {
-      title: 'Watch', descriptionHtml: '<b>Watch</b>', images: [{ fileId: 'f', fileUniqueId: 'u' }],
+      title: 'Watch', descriptionHtml: '<b>Watch</b>', images: [{ sourceUrl: 'https://images.example/watch.jpg' }],
       startPriceCents: 200_00, bidStepPct: 5, durationMinutes: 60, createdByUserId: creator.id,
     };
     const draft = await auctions.create(input, 'draft');
@@ -233,6 +235,24 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     expect(lastText()).toBe('Can’t cancel: the lot is already cancelled.');
     await admin.text(`/cancel ${other.id}`);
     expect(lastText()).toBe(`Lot #${other.id} is already cancelled.`);
+  });
+
+  it('reports a Spaces upload failure in Telegram and removes the incomplete lot', async () => {
+    const failingStorage: AuctionImageStorage = {
+      upload: async () => {
+        throw new AuctionImageUploadError();
+      },
+      delete: async () => undefined,
+    };
+    await truncateAll(prisma);
+    ({ tg, rt: { auctions } } = testRuntime(prisma, { imageStorage: failingStorage }));
+    admin = tg.user(ADMIN_ID, 'Ada', 'ada_admin');
+
+    await walkToPreview({ photos: ['will-fail'] });
+    await admin.press('wiz:draft');
+
+    expect(lastText()).toBe('⚠️ Couldn’t upload the photos to image storage. The lot was not saved. Please try again.');
+    expect(await prisma.auction.count()).toBe(0);
   });
 
   it('non-admins: no admin commands, but /start registers them for DMs', async () => {

@@ -3,10 +3,7 @@ import { AuctionWithLeader, galleryOf, toLotView } from '../auctions/auctions.se
 import { fromDbId } from '../common/telegram-id';
 import { isNotModified } from '../common/telegram-errors';
 import { renderControl } from '../render/control-message';
-import { largestPhoto, showLotPhoto } from '../bot/lot-post';
-
-/** Called after a photo sent by URL got a Telegram file_id, so it can be cached. */
-export type CachePhoto = (imageId: number, photo: { fileId: string; fileUniqueId: string }) => Promise<void>;
+import { showLotPhoto } from '../bot/lot-post';
 
 /**
  * The single place that edits a lot post in the group. Bids, the countdown, closing and the
@@ -23,7 +20,6 @@ export class ControlMessageEditor {
   constructor(
     private readonly api: Api,
     private readonly now: () => Date = () => new Date(),
-    private readonly cachePhoto?: CachePhoto,
   ) {}
 
   /** Re-render from the auction row and edit. No-op if the lot was never posted. */
@@ -37,9 +33,7 @@ export class ControlMessageEditor {
     const image = a.images[gallery.index];
     try {
       if (image && shown !== gallery.index) {
-        const m = await showLotPhoto(this.api, chatId, a.controlMessageId, { image, text: r.text, keyboard: r.keyboard });
-        const photo = m === true ? undefined : largestPhoto(m.photo);
-        if (!image.fileId && photo) await this.cachePhoto?.(image.id, photo);
+        await showLotPhoto(this.api, chatId, a.controlMessageId, { image, text: r.text, keyboard: r.keyboard });
       } else {
         await this.api.editMessageCaption(chatId, a.controlMessageId, {
           caption: r.text,

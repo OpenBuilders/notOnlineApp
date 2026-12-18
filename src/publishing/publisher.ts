@@ -156,9 +156,6 @@ export class Publisher {
         },
       });
       if (r.count !== 1) return false;
-      // Cache the Telegram file_id if the photo was sent by URL (the carousel caches the others).
-      const first = a.images[0];
-      if (!first.fileId && posted.photo) await tx.auctionImage.update({ where: { id: first.id }, data: posted.photo });
       return true;
     });
 
