@@ -43,7 +43,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
     const admin = await prisma.user.findUniqueOrThrow({ where: { telegramId: BigInt(ADMIN_ID) } });
     const lot = await rt.auctions.create(
       {
-        title: 'Leica M3', descriptionHtml: '<b>Leica M3</b>', images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }],
+        title: 'Leica M3', descriptionHtml: '<b>Leica M3</b>', images: [{ sourceUrl: 'https://images.example/ph-1.jpg' }],
         startPriceCents: 100_00, bidStepPct: 5, durationMinutes: 60, createdByUserId: admin.id, ...over,
       },
       'publish',

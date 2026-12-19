@@ -65,6 +65,9 @@ Or run everything in Docker: `docker compose up -d --build`. On start, the app c
 | `WEBHOOK_URL` | webhook | | Public HTTPS URL of `POST /telegram/webhook` |
 | `WEBHOOK_SECRET` | webhook | | 16–256 chars `[A-Za-z0-9_-]`, e.g. `openssl rand -hex 32`; checked on every webhook call |
 | `TELEGRAM_API_ROOT` | | `https://api.telegram.org` | Self-hosted Bot API server, if any |
+| `SPACES_ACCESS_KEY_ID` / `SPACES_SECRET_ACCESS_KEY` | ✅ | | DigitalOcean Spaces access key used to copy Telegram photos |
+| `SPACES_REGION` / `SPACES_BUCKET` | ✅ | | Spaces region (for example `ams3`) and bucket name |
+| `SPACES_CDN_BASE` | ✅ | | Public CDN base, e.g. `https://bucket.ams3.cdn.digitaloceanspaces.com` |
 | `PORT` | | `3000` | HTTP port (`/health`, webhook) |
 | `DB_HOST` / `DB_PORT` | | `localhost` / `3306` | MySQL; the compose MySQL is on host port **3307** |
 | `DB_USER` / `DB_PASSWORD` / `DB_NAME` | ✅ | | MySQL credentials and database |
@@ -83,7 +86,7 @@ Or run everything in Docker: `docker compose up -d --build`. On start, the app c
 | `/publish <id>` | Publish a draft |
 | `/list` | The 20 most recent lots |
 
-Lots can also be inserted straight into the database with `status = 'scheduled'` and `starts_at` set. Images can be given as `auction_images.source_url`; the Telegram `file_id` is stored after the first upload.
+Photos uploaded through the wizard are first accepted by Telegram, then copied to DigitalOcean Spaces before the lot is saved. The public CDN URLs are stored in `auction_images.source_url`; a failed copy is reported to the admin in Telegram and leaves no lot behind. Lots can also be inserted straight into the database with `status = 'scheduled'`, `starts_at` and an `auction_images.source_url`. Existing rows with a Telegram `file_id` remain supported for backwards compatibility.
 
 ## Bidding
 

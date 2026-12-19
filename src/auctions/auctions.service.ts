@@ -2,10 +2,19 @@ import { fromCents, toCents } from '../common/money';
 import { AuctionStatus, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { LotView } from '../render/control-message';
+import {
+  AuctionImageUploadError,
+  type AuctionImageStorage,
+  type TelegramAuctionImage,
+} from '../storage/auction-image-storage';
+
+type PublicUrlAuctionImage = { sourceUrl: string };
+type NewAuctionImage = TelegramAuctionImage | PublicUrlAuctionImage;
 
 export interface NewAuctionInput {
   title: string;
-  images: { fileId: string; fileUniqueId: string }[];
+  /** Photos received from Telegram, or a public URL for a lot imported directly into the DB. */
+  images: NewAuctionImage[];
   /** The lot text as Telegram HTML; `title` is its first line. */
   descriptionHtml: string;
   startPriceCents: number;
@@ -25,7 +34,10 @@ export type CancelResult =
   | { ok: false; reason: 'not_found' | 'not_cancellable'; status?: AuctionStatus };
 
 export class AuctionsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly imageStorage: AuctionImageStorage,
+  ) {}
 
   /**
    * `publish`: status=scheduled with starts_at=now — the publisher posts it to the group and
@@ -33,10 +45,12 @@ export class AuctionsService {
    */
   async create(input: NewAuctionInput, mode: 'draft' | 'publish', now = new Date()) {
     const price = fromCents(input.startPriceCents);
-    return this.prisma.auction.create({
+    // Persist first, so Spaces keys contain a durable auction id. It stays a draft until
+    // every Telegram photo has a public URL, therefore the publisher never sees a partial lot.
+    const auction = await this.prisma.auction.create({
       data: {
-        status: mode === 'publish' ? AuctionStatus.scheduled : AuctionStatus.draft,
-        startsAt: mode === 'publish' ? now : null,
+        status: AuctionStatus.draft,
+        startsAt: null,
         title: input.title,
         description: input.descriptionHtml,
         startPriceUsd: price,
@@ -45,10 +59,41 @@ export class AuctionsService {
         durationMinutes: input.durationMinutes,
         createdByUserId: input.createdByUserId,
         images: {
-          create: input.images.map((im, position) => ({ position, fileId: im.fileId, fileUniqueId: im.fileUniqueId })),
+          create: input.images.map((image, position) =>
+            'sourceUrl' in image
+              ? { position, sourceUrl: image.sourceUrl }
+              : { position, fileId: image.fileId, fileUniqueId: image.fileUniqueId },
+          ),
         },
       },
     });
+
+    const uploadedKeys: string[] = [];
+    try {
+      for (const [position, image] of input.images.entries()) {
+        // Directly-created lots can already have a public source URL. Bot-uploaded photos
+        // are copied from Telegram to Spaces and then published from the CDN URL instead.
+        if ('sourceUrl' in image) continue;
+        const stored = await this.imageStorage.upload(auction.id, position, image);
+        uploadedKeys.push(stored.key);
+        await this.prisma.auctionImage.update({
+          where: { auctionId_position: { auctionId: auction.id, position } },
+          data: { sourceUrl: stored.sourceUrl },
+        });
+      }
+
+      await this.prisma.auction.update({
+        where: { id: auction.id },
+        data: mode === 'publish' ? { status: AuctionStatus.scheduled, startsAt: now } : {},
+      });
+      return this.prisma.auction.findUniqueOrThrow({ where: { id: auction.id } });
+    } catch (error) {
+      // Avoid orphaned public objects if downloading or saving any later image failed.
+      await Promise.allSettled(uploadedKeys.map((key) => this.imageStorage.delete(key)));
+      await this.prisma.auction.delete({ where: { id: auction.id } }).catch(() => undefined);
+      if (error instanceof AuctionImageUploadError) throw error;
+      throw new AuctionImageUploadError();
+    }
   }
 
   list(limit = 20) {
@@ -95,4 +140,3 @@ export function toLotView(a: AuctionWithLeader): LotView {
     durationMinutes: a.durationMinutes,
   };
 }
-

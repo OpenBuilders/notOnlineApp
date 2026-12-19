@@ -106,7 +106,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     expect((await auctions.findById(lot.id))!.status).toBe('live');
   });
 
-  it('a lot inserted straight into the DB: image by URL (file_id cached), own ends_at kept, all admins told', async () => {
+  it('a lot inserted straight into the DB: image by URL, own ends_at kept, all admins told', async () => {
     const ends = new Date(nowMs + 3 * 60 * MIN);
     await prisma.$executeRaw`
       INSERT INTO auctions (id, status, title, start_price_usd, current_price_usd, starts_at, ends_at)

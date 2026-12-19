@@ -2,7 +2,7 @@ import { Api, InlineKeyboard, InputMediaBuilder } from 'grammy';
 import type { PhotoSize } from 'grammy/types';
 
 export interface LotPostImage {
-  fileId: string | null;
+  fileId?: string | null;
   sourceUrl?: string | null;
 }
 
@@ -24,11 +24,11 @@ export interface LotPostResult {
 }
 
 export const largestPhoto = (sizes: PhotoSize[] | undefined) => {
-  const p = sizes?.[sizes.length - 1];
-  return p ? { fileId: p.file_id, fileUniqueId: p.file_unique_id } : undefined;
+  const photo = sizes?.[sizes.length - 1];
+  return photo ? { fileId: photo.file_id, fileUniqueId: photo.file_unique_id } : undefined;
 };
 
-/** By file_id when known, otherwise by URL (lots inserted straight into the DB). */
+/** Telegram posts retain the original photo; public URLs are for the API and website. */
 export function photoSource(i: LotPostImage): string {
   const s = i.fileId ?? i.sourceUrl;
   if (!s) throw new Error('lot image has neither file_id nor source_url');
