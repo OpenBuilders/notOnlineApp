@@ -1,5 +1,5 @@
 import { Controller, Get, NotFoundException, Param, ParseIntPipe } from '@nestjs/common';
-import { lotDescriptionText } from '../common/html';
+import { lotDescriptionHtml, stripEmoji } from '../common/html';
 import { toCents } from '../common/money';
 import { nextBidCents } from '../domain/pricing';
 import { AuctionStatus, Prisma } from '../generated/prisma/client';
@@ -19,9 +19,12 @@ type Row = Prisma.AuctionGetPayload<{ select: typeof select }>;
 
 export interface AuctionPriceDto {
   id: number;
-  /** First line of the lot text, emoji included. */
+  /** First line of the lot text, plain text, emoji removed. */
   title: string;
-  /** The rest of the lot text as plain text (formatting and links dropped); null if there's nothing after the title. */
+  /**
+   * The rest of the lot text as HTML keeping only <b> and <i> (other formatting and links dropped,
+   * emoji removed, text HTML-escaped); null if there's nothing after the title.
+   */
   description: string | null;
   status: AuctionStatus;
   /** Current price in USD (start price while there are no bids). */
@@ -36,8 +39,8 @@ function toDto(a: Row): AuctionPriceDto {
   const cents = toCents(a.currentPriceUsd);
   return {
     id: a.id,
-    title: a.title,
-    description: lotDescriptionText(a.description),
+    title: stripEmoji(a.title),
+    description: lotDescriptionHtml(a.description),
     status: a.status,
     currentPriceUsd: cents / 100,
     nextBidUsd: a.status === AuctionStatus.live ? nextBidCents(cents, a.bidStepPct.toNumber()) / 100 : null,
