@@ -45,6 +45,7 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
 
   registerBidHandler(bot, deps);
   registerRetiredButtons(bot);
+  registerJoinLeaveCleanup(bot, deps);
 
   const pm = bot.chatType('private');
 
@@ -260,6 +261,27 @@ function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
       await alert('Something went wrong, your bid was not placed. Please try again.').catch(() => undefined);
     }
   });
+}
+
+/**
+ * "X joined the group" / "X left the group" service messages in the auction group are deleted, so
+ * the group shows only lots and bids. Needs the bot to be an admin with "Delete messages"; if it
+ * isn't, that's logged once and the messages stay.
+ */
+function registerJoinLeaveCleanup(bot: Bot<BotContext>, deps: BotDeps) {
+  let warned = false;
+  bot
+    .filter((ctx) => ctx.chat?.id === deps.groupChatId)
+    .on(['message:new_chat_members', 'message:left_chat_member'], async (ctx) => {
+      try {
+        await ctx.deleteMessage();
+      } catch (err) {
+        if (!warned) {
+          warned = true;
+          deps.logger.warn({ chatId: ctx.chat.id, err }, 'could not delete join/leave message (is the bot an admin with “Delete messages”?)');
+        }
+      }
+    });
 }
 
 /** ◀ / ▶ photo buttons on lot posts from before the album layout: answer, so the tap doesn't hang. */

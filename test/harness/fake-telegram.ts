@@ -178,6 +178,19 @@ export class FakeTelegram {
           },
         } as Update);
       },
+      /** A service message in a group: this user joined (`join`) or left (`leave`). Returns its message_id. */
+      memberEvent: async (groupId: number, kind: 'join' | 'leave') => {
+        const message_id = this.messageId++;
+        await this.bot.handleUpdate({
+          update_id: this.updateId++,
+          message: {
+            message_id, date: Math.floor(Date.now() / 1000), from,
+            chat: { id: groupId, type: 'supergroup', title: 'Auctions' },
+            ...(kind === 'join' ? { new_chat_members: [from] } : { left_chat_member: from }),
+          },
+        } as Update);
+        return message_id;
+      },
       /** Press a button under a message in a group (e.g. Bid). Returns the callback answer. */
       pressInGroup: async (groupId: number, messageId: number, data: string) => {
         const id = `cb-${this.cbId++}`;

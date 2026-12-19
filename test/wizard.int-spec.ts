@@ -5,7 +5,7 @@ import { AuctionImageUploadError, type AuctionImageStorage } from '../src/storag
 import { UsersService } from '../src/users/users.service';
 import { testPrisma, truncateAll } from './harness/db';
 import { FakeTelegram, TEST_BOT_INFO } from './harness/fake-telegram';
-import { ADMIN_ID, testRuntime } from './harness/runtime';
+import { ADMIN_ID, GROUP, testRuntime } from './harness/runtime';
 
 describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', () => {
   let prisma: PrismaService;
@@ -260,6 +260,21 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     // a non-admin can't drive the wizard or admin buttons
     await stranger.press('adm:cancel:1');
     expect(tg.take().find((c) => c.method === 'answerCallbackQuery')!.payload.text).toBe('This button is no longer active.');
+  });
+
+  it('deletes join / leave messages in the auction group only', async () => {
+    const joined = await stranger.memberEvent(GROUP, 'join');
+    const left = await stranger.memberEvent(GROUP, 'leave');
+    await stranger.memberEvent(-100_999, 'join'); // some other group: left alone
+    expect(tg.take().filter((c) => c.method === 'deleteMessage').map((c) => c.payload)).toEqual([
+      { chat_id: GROUP, message_id: joined },
+      { chat_id: GROUP, message_id: left },
+    ]);
+  });
+
+  it('a failed delete (bot lacks the right) is swallowed', async () => {
+    tg.onCall = (c) => (c.method === 'deleteMessage' ? { error_code: 400, description: 'Bad Request: message can\'t be deleted' } : undefined);
+    await expect(stranger.memberEvent(GROUP, 'join')).resolves.toEqual(expect.any(Number));
   });
 
   it('blocking the bot clears has_started_bot', async () => {
