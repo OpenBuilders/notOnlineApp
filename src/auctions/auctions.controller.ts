@@ -21,6 +21,14 @@ const select = {
 } satisfies Prisma.AuctionSelect;
 type Row = Prisma.AuctionGetPayload<{ select: typeof select }>;
 
+const bidSelect = {
+  bidderUsername: true,
+  bidderFirstName: true,
+  amountUsd: true,
+  createdAt: true,
+} satisfies Prisma.BidSelect;
+type BidRow = Prisma.BidGetPayload<{ select: typeof bidSelect }>;
+
 export interface AuctionPriceDto {
   id: number;
   /** First line of the lot text, emoji included. */
@@ -38,6 +46,16 @@ export interface AuctionPriceDto {
   images: string[];
 }
 
+/** A bid as it was placed. `createdAt` is an ISO timestamp so clients can render a live “5 min ago”. */
+export interface AuctionBidDto {
+  /** Username snapshot from Telegram, without the @ prefix; null when the bidder has no public username. */
+  telegramUsername: string | null;
+  /** Useful fallback when Telegram has no username. */
+  bidderFirstName: string;
+  amountUsd: number;
+  createdAt: string;
+}
+
 function toDto(a: Row): AuctionPriceDto {
   const cents = toCents(a.currentPriceUsd);
   return {
@@ -50,6 +68,15 @@ function toDto(a: Row): AuctionPriceDto {
     bidCount: a.bidCount,
     endsAt: a.endsAt?.toISOString() ?? null,
     images: a.images.flatMap((image) => (image.sourceUrl ? [image.sourceUrl] : [])),
+  };
+}
+
+function bidToDto(bid: BidRow): AuctionBidDto {
+  return {
+    telegramUsername: bid.bidderUsername,
+    bidderFirstName: bid.bidderFirstName,
+    amountUsd: toCents(bid.amountUsd) / 100,
+    createdAt: bid.createdAt.toISOString(),
   };
 }
 
@@ -67,6 +94,23 @@ export class AuctionsController {
       select,
     });
     return rows.map(toDto);
+  }
+
+  /** GET /auctions/:id/bids — bid history, newest first. */
+  @Get(':id/bids')
+  async bids(@Param('id', ParseIntPipe) id: number): Promise<AuctionBidDto[]> {
+    const auction = await this.prisma.auction.findUnique({
+      where: { id },
+      select: { status: true },
+    });
+    if (!auction || auction.status === AuctionStatus.draft) throw new NotFoundException('Auction not found');
+
+    const bids = await this.prisma.bid.findMany({
+      where: { auctionId: id },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: bidSelect,
+    });
+    return bids.map(bidToDto);
   }
 
   /** GET /auctions/:id — price of one auction. */
