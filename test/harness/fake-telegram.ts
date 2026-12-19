@@ -178,6 +178,16 @@ export class FakeTelegram {
           },
         } as Update);
       },
+      /** A text message in a group; `entities` is its formatting (e.g. a mention). */
+      textInGroup: (groupId: number, text: string, entities: Record<string, unknown>[] = []) =>
+        this.bot.handleUpdate({
+          update_id: this.updateId++,
+          message: {
+            message_id: this.messageId++, date: Math.floor(Date.now() / 1000), from,
+            chat: { id: groupId, type: 'supergroup', title: 'Auctions' },
+            text, ...(entities.length ? { entities } : {}),
+          },
+        } as Update),
       /** A service message in a group: this user joined (`join`) or left (`leave`). Returns its message_id. */
       memberEvent: async (groupId: number, kind: 'join' | 'leave') => {
         const message_id = this.messageId++;

@@ -46,7 +46,7 @@ Or run everything in Docker: `docker compose up -d --build`. On start, the app c
 
 1. **Create the bot.** In [@BotFather](https://t.me/BotFather), run `/newbot` and copy the token into `BOT_TOKEN`.
 2. **Find your user id** for `ADMIN_IDS`: message [@userinfobot](https://t.me/userinfobot). Separate several admins with commas.
-3. **Add the bot to the group as an administrator.** Open the group → *Manage group* → *Administrators* → *Add admin* → pick the bot. The default rights are enough. Admin status lets the bot post, edit its own messages and check membership (`getChatMember`) reliably.
+3. **Add the bot to the group as an administrator.** Open the group → *Manage group* → *Administrators* → *Add admin* → pick the bot. Keep **Delete messages** on (it's in the defaults). Admin status lets the bot post, edit its own messages and check membership (`getChatMember`) reliably. It also lets the bot delete "joined / left the group" messages, and see @mentions of itself. When nothing is live, it answers a mention with a short random reply ("not yet", "nothing live"…).
 4. **Get `GROUP_CHAT_ID`:**
    - Stop the app if it's running. While the bot is polling, it consumes the updates you need to see.
    - Send any message in the group.

@@ -46,6 +46,7 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
   registerBidHandler(bot, deps);
   registerRetiredButtons(bot);
   registerJoinLeaveCleanup(bot, deps);
+  registerMentionReply(bot, deps);
 
   const pm = bot.chatType('private');
 
@@ -280,6 +281,42 @@ function registerJoinLeaveCleanup(bot: Bot<BotContext>, deps: BotDeps) {
           warned = true;
           deps.logger.warn({ chatId: ctx.chat.id, err }, 'could not delete join/leave message (is the bot an admin with “Delete messages”?)');
         }
+      }
+    });
+}
+
+/** Replies to a mention of the bot in a group while nothing is live. */
+export const NOTHING_LIVE_REPLIES = ['not yet', 'nothing live', 'silence...', 'wait for something', 'nothing ready'];
+
+/** Whether a message @mentions this bot (by username, or a text mention of its user). */
+function mentionsBot(ctx: Context): boolean {
+  const m = ctx.msg;
+  if (!m) return false;
+  const text = m.text ?? m.caption ?? '';
+  const me = `@${ctx.me.username}`.toLowerCase();
+  return (m.entities ?? m.caption_entities ?? []).some((e) =>
+    e.type === 'mention' ? text.slice(e.offset, e.offset + e.length).toLowerCase() === me
+    : e.type === 'text_mention' ? e.user.id === ctx.me.id
+    : false,
+  );
+}
+
+/**
+ * Someone @mentions the bot in a group while no auction is live → a short random reply.
+ * While something is live the mention is ignored. The bot sees plain group messages only as an
+ * admin (or with privacy mode off).
+ */
+function registerMentionReply(bot: Bot<BotContext>, deps: BotDeps, random = Math.random) {
+  bot
+    .chatType(['group', 'supergroup'])
+    .on(['message:text', 'message:caption'])
+    .filter(mentionsBot, async (ctx) => {
+      try {
+        if (await deps.auctions.hasLive()) return;
+        const text = NOTHING_LIVE_REPLIES[Math.floor(random() * NOTHING_LIVE_REPLIES.length)];
+        await ctx.reply(text, { reply_parameters: { message_id: ctx.msg.message_id, allow_sending_without_reply: true } });
+      } catch (err) {
+        deps.logger.warn({ chatId: ctx.chat.id, err }, 'mention reply failed');
       }
     });
 }

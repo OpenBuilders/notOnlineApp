@@ -100,6 +100,11 @@ export class AuctionsService {
     return this.prisma.auction.findMany({ orderBy: { id: 'desc' }, take: limit, include: withLeader });
   }
 
+  /** Whether any auction is live right now. */
+  async hasLive(): Promise<boolean> {
+    return (await this.prisma.auction.count({ where: { status: AuctionStatus.live }, take: 1 })) > 0;
+  }
+
   findById(id: number) {
     return this.prisma.auction.findUnique({ where: { id }, include: withLeader });
   }

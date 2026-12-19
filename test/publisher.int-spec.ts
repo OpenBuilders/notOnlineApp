@@ -5,6 +5,7 @@ import { ControlMessageEditor } from '../src/publishing/control-message.editor';
 import { EditQueue } from '../src/live/edit-queue';
 import { Publisher, STALE_CLAIM_MS } from '../src/publishing/publisher';
 import { UsersService } from '../src/users/users.service';
+import { NOTHING_LIVE_REPLIES } from '../src/bot/bot.handlers';
 import { testPrisma, truncateAll } from './harness/db';
 import { FakeTelegram } from './harness/fake-telegram';
 import { ADMIN_ID, GROUP, testRuntime } from './harness/runtime';
@@ -87,6 +88,29 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     expect(toGroup.map((c) => c.method)).toEqual(['sendPhoto', 'sendMessage']);
     expect(toGroup[0].payload).toEqual({ chat_id: GROUP, photo: 'ph-1' });
     expect(toGroup[1].payload.reply_markup.inline_keyboard).toEqual([[{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }]]);
+  });
+
+  it('a mention of the bot in the group gets a random "nothing live" reply only while nothing is live', async () => {
+    const bob = tg.user(444_444, 'Bob');
+    const mention = (text: string, at = text.indexOf('@'), len = 'test_auction_bot'.length + 1) =>
+      bob.textInGroup(GROUP, text, [{ type: 'mention', offset: at, length: len }]);
+    const replies = () => tg.take().filter((c) => c.method === 'sendMessage' && c.payload.chat_id === GROUP);
+
+    tg.take();
+    await mention('hey @Test_Auction_Bot anything?');
+    const [r] = replies();
+    expect(NOTHING_LIVE_REPLIES).toContain(r.payload.text);
+    expect(r.payload.reply_parameters).toMatchObject({ message_id: expect.any(Number) });
+
+    await bob.textInGroup(GROUP, 'no mention here');
+    await mention('ask @someone_else', 4, 13);
+    expect(replies()).toEqual([]);
+
+    await publishNow();
+    await publisher.runOnce();
+    tg.take();
+    await mention('@test_auction_bot ?');
+    expect(replies()).toEqual([]); // something is live: ignored
   });
 
   it('old ◀ / ▶ photo buttons are answered as inactive', async () => {
