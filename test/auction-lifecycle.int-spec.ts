@@ -297,7 +297,10 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
 
       const announce = tg.callsTo('sendAnimation', GROUP).at(-1)!;
       expect(announce.payload.animation).toMatch(/^https:\/\/not\.ams3\.cdn\.digitaloceanspaces\.com\/auction\/finished\/([1-9]|10)\.gif$/);
-      expect(announce.payload.caption).toBe('🏁 <b>Sold!</b> “Leica M3” goes to @bob for <b>$135</b>. Congratulations!');
+      expect(announce.payload.caption).toBe(
+        'Leica M3 <tg-emoji emoji-id="5274071718950908765">📣</tg-emoji>\n\n<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Winning bid: <b>$135</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @bob\n<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Total bids: 4\n\n' +
+          'Congrats, @bob! We’d love to hear the first thing you make on it\n\nAnd thanks to everyone who took part',
+      );
       expect(announce.payload.reply_parameters).toEqual({ message_id: l.controlId, allow_sending_without_reply: true });
       expect(a.resultMessageId).toEqual(expect.any(Number));
 
@@ -319,6 +322,22 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       expect(tg.take().filter((c) => c.method === 'sendMessage' && (c.payload.chat_id === GROUP || c.payload.chat_id === BOB))).toEqual([]);
       // ledger untouched
       expect((await prisma.bid.findMany({ orderBy: { amountUsd: 'asc' } })).map((b) => Number(b.amountUsd))).toEqual([105, 115, 125, 135]);
+    });
+
+    it('winner announcement names the next lot in the series', async () => {
+      const l = await liveLot({ title: 'NotPod Classic 1 of 3' });
+      const admin = await prisma.user.findUniqueOrThrow({ where: { telegramId: BigInt(ADMIN_ID) } });
+      await prisma.auction.create({
+        data: { title: 'NotPod Classic 2 of 3', startPriceUsd: 100, currentPriceUsd: 100, createdByUserId: admin.id },
+      });
+      await bid(alice(), l, 105_00);
+      nowMs = l.endsAt.getTime();
+      await rt.tick();
+      expect(tg.callsTo('sendAnimation', GROUP).at(-1)!.payload.caption).toBe(
+        'NotPod Classic 1 of 3 <tg-emoji emoji-id="5274071718950908765">📣</tg-emoji>\n\n<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Winning bid: <b>$105</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @alice\n<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Total bids: 1\n\n' +
+          'Congrats, @alice! We’d love to hear the first thing you make on it\n\nAnd thanks to everyone who took part\n\n' +
+          '<tg-emoji emoji-id="5273928391597274206">⚫️</tg-emoji><tg-emoji emoji-id="5271736171569917267">⚫️</tg-emoji><tg-emoji emoji-id="5271736171569917267">⚫️</tg-emoji><tg-emoji emoji-id="5273940889952101881">⚫️</tg-emoji>\n\nNext up: NotPod Classic 2 of 3\n\nWe’ll announce the start time here soon',
+      );
     });
 
     it('no bids → "Closed without bids"', async () => {
@@ -364,7 +383,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       ({ tg, rt } = testRuntime(prisma, { now }));
       await rt.tick();
       expect((await lot(expired.id)).status).toBe('closed');
-      expect(tg.callsTo('sendAnimation', GROUP)[0].payload.caption).toContain('goes to @alice for <b>$105</b>');
+      expect(tg.callsTo('sendAnimation', GROUP)[0].payload.caption).toContain('<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @alice');
       expect((await lot(running.id)).status).toBe('live');
       nowMs += 3_400;
       await rt.tick();

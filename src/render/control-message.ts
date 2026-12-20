@@ -37,6 +37,11 @@ const customEmoji = (id: string, fallback: string) => `<tg-emoji emoji-id="${id}
 export const EMOJI_PRICE = customEmoji('5355301713865645841', '💰');
 export const EMOJI_LEADER = customEmoji('5336839569310523751', '👑');
 export const EMOJI_TIMER = customEmoji('5336854395537629179', '⏳');
+export const EMOJI_ANNOUNCE = customEmoji('5274071718950908765', '📣');
+/** Four-piece divider: left cap, two middles, right cap. */
+export const EMOJI_DIVIDER = ['5273928391597274206', '5271736171569917267', '5271736171569917267', '5273940889952101881']
+  .map((id) => customEmoji(id, '⎯️'))
+  .join('');
 
 const plural = (n: number) => `${n} ${n === 1 ? 'bid' : 'bids'}`;
 

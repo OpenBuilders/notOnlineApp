@@ -10,7 +10,7 @@ import { AuctionStatus } from '../generated/prisma/client';
 import type { BotLogger } from '../bot/bot.deps';
 import type { Notifier } from '../bot/notifier';
 import type { PrismaService } from '../prisma/prisma.service';
-import { EMOJI_LEADER, leaderName } from '../render/control-message';
+import { EMOJI_ANNOUNCE, EMOJI_DIVIDER, EMOJI_LEADER, EMOJI_PRICE, EMOJI_TIMER, leaderName } from '../render/control-message';
 import { EDIT_PRIORITY, EditQueue } from './edit-queue';
 
 export interface CloserDeps {
@@ -97,12 +97,13 @@ export class Closer {
     const title = escapeHtml(a.title);
     const price = formatUsd(toCents(a.currentPriceUsd));
     const winner = a.bidCount > 0 ? a.leader : null;
+    const next = winner ? await this.nextLot(id) : null;
 
     let resultMessageId: number;
     try {
       const msg = await api.sendAnimation(chatId, randomFinishedGif(), {
         caption: winner
-          ? `🏁 <b>Sold!</b> “${title}” goes to ${escapeHtml(leaderName(winner))} for <b>${price}</b>. Congratulations!`
+          ? renderWinnerCaption(title, escapeHtml(leaderName(winner)), price, a.bidCount, next && escapeHtml(next.title))
           : `🏁 “${title}” closed without bids.`,
         parse_mode: 'HTML',
         ...(a.controlMessageId ? { reply_parameters: { message_id: a.controlMessageId, allow_sending_without_reply: true } } : {}),
@@ -136,6 +137,19 @@ export class Closer {
     }
 
     await notifier.dm(this.adminTargets(a), await this.adminSummary(a.id, title, price, winnerDm));
+  }
+
+  /** The lot that comes next in the series: the soonest scheduled one, else the oldest draft. */
+  private async nextLot(id: number): Promise<{ title: string } | null> {
+    const select = { title: true } as const;
+    return (
+      (await this.d.prisma.auction.findFirst({
+        where: { status: AuctionStatus.scheduled, id: { not: id } },
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+        select,
+      })) ??
+      (await this.d.prisma.auction.findFirst({ where: { status: AuctionStatus.draft }, orderBy: { id: 'asc' }, select }))
+    );
   }
 
   private adminTargets(a: { createdBy: { telegramId: bigint } | null }): number[] {
@@ -178,4 +192,21 @@ export class Closer {
     }
     return lines.join('\n');
   }
+}
+
+/** Group announcement for a sold lot. All arguments are already HTML-escaped. */
+export function renderWinnerCaption(title: string, winner: string, price: string, bids: number, nextTitle: string | null): string {
+  const lines = [
+    `${title} ${EMOJI_ANNOUNCE}`,
+    '',
+    `${EMOJI_PRICE} Winning bid: <b>${price}</b>`,
+    `${EMOJI_LEADER} Winner: ${winner}`,
+    `${EMOJI_TIMER} Total bids: ${bids}`,
+    '',
+    `Congrats, ${winner}! We’d love to hear the first thing you make on it`,
+    '',
+    'And thanks to everyone who took part',
+  ];
+  if (nextTitle) lines.push('', EMOJI_DIVIDER, '', `Next up: ${nextTitle}`, '', 'We’ll announce the start time here soon');
+  return lines.join('\n');
 }
