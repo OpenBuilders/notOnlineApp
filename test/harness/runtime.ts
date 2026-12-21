@@ -9,7 +9,8 @@ export const silent = { info: () => undefined, warn: () => undefined, error: () 
 
 const fakeImageStorage: AuctionImageStorage = {
   async upload(auctionId, position, media) {
-    const key = `test/auction/${auctionId}/${position}.${media.mediaType === 'video' ? 'mp4' : 'jpg'}`;
+    const extension = media.mediaType === 'video' ? 'mp4' : media.mediaType === 'animation' ? 'gif' : 'jpg';
+    const key = `test/auction/${auctionId}/${position}.${extension}`;
     return { key, sourceUrl: `https://images.example/spaces/${key}` };
   },
   async delete() {},

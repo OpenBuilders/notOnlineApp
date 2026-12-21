@@ -35,16 +35,17 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     calls.find((c) => c.method === 'sendMessage' && c.payload.reply_markup?.inline_keyboard?.flat().some((b: any) => b.callback_data === 'wiz:preview:bid'))!;
 
   async function walkToPreview(
-    opts: { photos?: string[]; media?: { mediaType: 'photo' | 'video'; fileId: string }[] } = {},
+    opts: { photos?: string[]; media?: { mediaType: 'photo' | 'video' | 'animation'; fileId: string }[] } = {},
   ) {
     await admin.text('/new');
     expect(tg.takeTexts().join('\n')).toContain('Step 1/5 · Media');
     const media = opts.media ?? (opts.photos ?? ['photo-A', 'photo-B']).map((fileId) => ({ mediaType: 'photo' as const, fileId }));
     for (const item of media) {
-      if (item.mediaType === 'video') await admin.video(item.fileId, { media_group_id: 'album-1' });
+      if (item.mediaType === 'animation') await admin.animation(item.fileId);
+      else if (item.mediaType === 'video') await admin.video(item.fileId, { media_group_id: 'album-1' });
       else await admin.photo(item.fileId, { media_group_id: 'album-1' });
     }
-    if (media.length < 5) await admin.press('wiz:images:done');
+    if (media.length < 5 && media[0]?.mediaType !== 'animation') await admin.press('wiz:images:done');
     expect(lastText()).toContain('Step 2/5 · Lot text');
     // Bold title, a link and a quote, as an admin would format them in Telegram.
     await admin.text('Leica M3 <1957>\nBy Leitz\nMint & boxed', [
@@ -135,6 +136,22 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
       fileId: 'clip-A',
       fileUniqueId: 'u-clip-A',
       sourceUrl: `https://images.example/spaces/test/auction/${lot.id}/0.mp4`,
+    });
+  });
+
+  it('accepts one Telegram animation, previews it with sendAnimation, and saves its type', async () => {
+    await walkToPreview({ media: [{ mediaType: 'animation', fileId: 'gif-A' }] });
+
+    const preview = tg.take();
+    expect(preview.find((c) => c.method === 'sendAnimation')!.payload.animation).toBe('gif-A');
+    await admin.press('wiz:draft');
+
+    const lot = await prisma.auction.findFirstOrThrow({ include: { images: true } });
+    expect(lot.images[0]).toMatchObject({
+      mediaType: 'animation',
+      fileId: 'gif-A',
+      fileUniqueId: 'u-gif-A',
+      sourceUrl: `https://images.example/spaces/test/auction/${lot.id}/0.gif`,
     });
   });
 

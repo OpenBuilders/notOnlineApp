@@ -99,13 +99,30 @@ export function newAuctionConversation(deps: BotDeps) {
 
     // 1. Media ----------------------------------------------------------------------------
     await ctx.reply(
-      `${header(1, 'Media')}\nSend 1–${MAX_MEDIA} photos or MP4 videos (not as files). You can mix them in an album.`,
+      `${header(1, 'Media')}\nSend 1–${MAX_MEDIA} photos or MP4 videos (not as files); you can mix them in an album. ` +
+        'Or send one GIF/animation by itself.',
       html,
     );
     const images: WizardMedia[] = [];
     let statusId: number | undefined;
     while (images.length < MAX_MEDIA) {
       const u = await conversation.wait();
+      // Telegram identifies actual GIF/silent-MP4 animations separately from videos and documents.
+      // It may also populate `document` for backwards compatibility, so inspect this first.
+      const animation = u.message?.animation;
+      if (animation) {
+        if (images.length) {
+          await u.reply('An animation must be the only media item in a lot. Send /new to start again with the animation.');
+          continue;
+        }
+        if (animation.mime_type && !['image/gif', 'video/mp4'].includes(animation.mime_type)) {
+          await u.reply('Please send a GIF or MP4 animation. Other animation formats are not supported.');
+          continue;
+        }
+        images.push({ fileId: animation.file_id, fileUniqueId: animation.file_unique_id, mediaType: 'animation' });
+        if (statusId) await u.api.deleteMessage(u.chat!.id, statusId).catch(() => undefined);
+        break;
+      }
       const photo = u.message?.photo;
       if (photo?.length) {
         const largest = photo[photo.length - 1];
@@ -144,10 +161,15 @@ export function newAuctionConversation(deps: BotDeps) {
         break;
       }
       if (u.message?.document?.mime_type?.match(/^(image|video)\//)) {
-        await u.reply('Please send it as a photo or MP4 video, not as a file (untick “Send as file”).');
+        await u.reply('Please send it as a photo, MP4 video or GIF/animation, not as a file (untick “Send as file”).');
         continue;
       }
-      await nudge(u, images.length ? 'Send another photo or MP4 video, or tap Done.' : 'Send at least one photo or MP4 video.');
+      await nudge(
+        u,
+        images.length
+          ? 'Send another photo or MP4 video, or tap Done. An animation must be sent by itself.'
+          : 'Send at least one photo, MP4 video or GIF/animation.',
+      );
     }
     if (images.length === MAX_MEDIA) {
       if (statusId) await ctx.api.deleteMessage(ctx.chat!.id, statusId).catch(() => undefined);

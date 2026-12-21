@@ -122,6 +122,21 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     });
   });
 
+  it('posts a single animation with sendAnimation and caches its Telegram file id', async () => {
+    const lot = await publishNow({
+      images: [{ sourceUrl: 'https://cdn.example.com/spin.gif', mediaType: 'animation' }],
+    });
+    await publisher.runOnce();
+
+    expect(tg.callsTo('sendAnimation', GROUP)[0].payload.animation).toBe('https://cdn.example.com/spin.gif');
+    const a = await prisma.auction.findUniqueOrThrow({ where: { id: lot.id }, include: { images: true } });
+    expect(a.images[0]).toMatchObject({
+      mediaType: 'animation',
+      fileId: expect.stringMatching(/^tg-animation-/),
+      sourceUrl: 'https://cdn.example.com/spin.gif',
+    });
+  });
+
   it('a mention of the bot in the group gets a random "nothing live" reply only while nothing is live', async () => {
     const bob = tg.user(444_444, 'Bob');
     const mention = (text: string, at = text.indexOf('@'), len = 'test_auction_bot'.length + 1) =>
@@ -197,6 +212,22 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     expect(a).toMatchObject({ status: 'cancelled', publishedAt: null });
     expect(dmsTo(ADMIN_ID)[0]).toMatch(msg);
     expect(dmsTo(ADMIN_2)[0]).toMatch(msg);
+  });
+
+  it('refuses a directly-created lot that mixes an animation with other media', async () => {
+    await prisma.$executeRaw`
+      INSERT INTO auctions (id, status, title, start_price_usd, current_price_usd, starts_at)
+      VALUES (601, 'scheduled', 'Broken animation', 50, 50, ${new Date(nowMs - 2 * MIN)})`;
+    await prisma.$executeRaw`
+      INSERT INTO auction_images (auction_id, position, media_type, file_id) VALUES
+        (601, 0, 'animation', 'gif-1'),
+        (601, 1, 'photo', 'photo-1')`;
+
+    expect(await publisher.runOnce()).toBe(0);
+    expect(tg.calls.filter((c) => c.payload.chat_id === GROUP)).toEqual([]);
+    expect((await prisma.auction.findUniqueOrThrow({ where: { id: 601 } })).status).toBe('cancelled');
+    expect(dmsTo(ADMIN_ID)[0]).toMatch(/animation must be the only media item/);
+    expect(dmsTo(ADMIN_2)[0]).toMatch(/animation must be the only media item/);
   });
 
   it('a failed post is retried with backoff; the admin is told once', async () => {

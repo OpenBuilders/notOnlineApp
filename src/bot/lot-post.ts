@@ -10,7 +10,7 @@ export interface LotPostMedia {
 }
 
 export interface LotPost {
-  /** All photos/videos of the lot, in order (a lot always has at least one). */
+  /** All media of the lot, in order (a lot always has at least one). Animations must be alone. */
   images: LotPostMedia[];
   /** HTML text of the lot message. */
   text: string;
@@ -20,7 +20,7 @@ export interface LotPost {
 export interface LotPostResult {
   /** The text message with the lot info and buttons — the one that gets edited. */
   messageId: number;
-  /** The photo/video message(s) above it. */
+  /** The photo/video/animation message(s) above it. */
   photoMessageIds: number[];
   /** Telegram identifiers in order — cached after a URL-backed item is posted. */
   media: ({ fileId: string; fileUniqueId: string } | undefined)[];
@@ -39,6 +39,13 @@ export function mediaSource(i: LotPostMedia): string {
 }
 
 const isVideo = (media: LotPostMedia) => media.mediaType === 'video';
+const isAnimation = (media: LotPostMedia) => media.mediaType === 'animation';
+
+function isTelegramFile(value: unknown): value is { file_id: string; file_unique_id: string } {
+  return typeof value === 'object' && value !== null &&
+    'file_id' in value && typeof value.file_id === 'string' &&
+    'file_unique_id' in value && typeof value.file_unique_id === 'string';
+}
 
 function mediaInput(media: LotPostMedia) {
   const source = mediaSource(media);
@@ -49,16 +56,22 @@ function mediaInput(media: LotPostMedia) {
  * A lot is posted as its media (an album when there are several), followed by a text message
  * with the lot info and the buttons. Telegram can't attach buttons to an album, so the text
  * message is the one that's edited later (bids, countdown, closing).
+ * Telegram animations can't be part of an album and are therefore accepted only as a single item.
  * Used for the wizard preview (admin DM) and for publishing (group).
  *
  * If the text message fails, the photos are removed again so a retry starts clean.
  */
 export async function sendLotPost(api: Api, chatId: number, post: LotPost): Promise<LotPostResult> {
   if (!post.images.length) throw new Error('lot has no media');
+  if (post.images.length !== 1 && post.images.some(isAnimation)) {
+    throw new Error('a Telegram animation must be the only media item in a lot');
+  }
   const mediaMessages =
     post.images.length === 1
       ? [
-        isVideo(post.images[0])
+        isAnimation(post.images[0])
+          ? await api.sendAnimation(chatId, mediaSource(post.images[0]))
+          : isVideo(post.images[0])
           ? await api.sendVideo(chatId, mediaSource(post.images[0]))
           : await api.sendPhoto(chatId, mediaSource(post.images[0])),
       ]
@@ -74,6 +87,9 @@ export async function sendLotPost(api: Api, chatId: number, post: LotPost): Prom
       messageId: m.message_id,
       photoMessageIds,
       media: mediaMessages.map((message) => {
+        if ('animation' in message && isTelegramFile(message.animation)) {
+          return { fileId: message.animation.file_id, fileUniqueId: message.animation.file_unique_id };
+        }
         if ('video' in message) return { fileId: message.video.file_id, fileUniqueId: message.video.file_unique_id };
         if ('photo' in message) return largestPhoto(message.photo);
         return undefined;

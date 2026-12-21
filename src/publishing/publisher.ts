@@ -95,6 +95,7 @@ export class Publisher {
     // Lots inserted straight into the DB aren't validated by the wizard.
     const problem =
       a.images.length === 0 ? 'it has no images'
+      : a.images.length > 1 && a.images.some((image) => image.mediaType === 'animation') ? 'an animation must be the only media item'
       : a.endsAt && a.endsAt.getTime() < now.getTime() + MIN_RUNTIME_MS ? `its ends_at (${a.endsAt.toISOString()}) has already passed`
       : null;
     if (problem) {

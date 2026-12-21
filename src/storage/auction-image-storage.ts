@@ -5,7 +5,7 @@ import {
 } from '@aws-sdk/client-s3';
 import type { Api } from 'grammy';
 
-export const AUCTION_MEDIA_TYPES = ['photo', 'video'] as const;
+export const AUCTION_MEDIA_TYPES = ['photo', 'video', 'animation'] as const;
 export type AuctionMediaType = (typeof AUCTION_MEDIA_TYPES)[number];
 
 export type TelegramAuctionMedia = {
@@ -46,14 +46,14 @@ export class AuctionImageUploadError extends Error {
   }
 }
 
-type SupportedFileType = { contentType: string; mediaType: AuctionMediaType; extension: string };
+type SupportedFileType = { contentType: string; mediaTypes: readonly AuctionMediaType[]; extension: string };
 
 const FILE_TYPE_BY_CONTENT_TYPE = new Map<string, SupportedFileType>([
-  ['image/jpeg', { contentType: 'image/jpeg', mediaType: 'photo', extension: 'jpg' }],
-  ['image/png', { contentType: 'image/png', mediaType: 'photo', extension: 'png' }],
-  ['image/webp', { contentType: 'image/webp', mediaType: 'photo', extension: 'webp' }],
-  ['image/gif', { contentType: 'image/gif', mediaType: 'photo', extension: 'gif' }],
-  ['video/mp4', { contentType: 'video/mp4', mediaType: 'video', extension: 'mp4' }],
+  ['image/jpeg', { contentType: 'image/jpeg', mediaTypes: ['photo'], extension: 'jpg' }],
+  ['image/png', { contentType: 'image/png', mediaTypes: ['photo'], extension: 'png' }],
+  ['image/webp', { contentType: 'image/webp', mediaTypes: ['photo'], extension: 'webp' }],
+  ['image/gif', { contentType: 'image/gif', mediaTypes: ['photo', 'animation'], extension: 'gif' }],
+  ['video/mp4', { contentType: 'video/mp4', mediaTypes: ['video', 'animation'], extension: 'mp4' }],
 ]);
 const FILE_TYPE_BY_EXTENSION = new Map(
   [...FILE_TYPE_BY_CONTENT_TYPE].map(([, type]) => [type.extension, type]),
@@ -67,7 +67,7 @@ function mediaFileType(
   expectedMediaType: AuctionMediaType,
 ): Pick<SupportedFileType, 'contentType' | 'extension'> | null {
   const typeFromHeader = FILE_TYPE_BY_CONTENT_TYPE.get(responseContentType);
-  if (typeFromHeader?.mediaType === expectedMediaType) {
+  if (typeFromHeader?.mediaTypes.includes(expectedMediaType)) {
     return { contentType: typeFromHeader.contentType, extension: typeFromHeader.extension };
   }
 
@@ -76,12 +76,12 @@ function mediaFileType(
   const extension = filePath.split('.').pop()?.toLowerCase();
   const normalizedExtension = extension === 'jpeg' ? 'jpg' : extension;
   const typeFromExtension = normalizedExtension ? FILE_TYPE_BY_EXTENSION.get(normalizedExtension) : undefined;
-  return typeFromExtension?.mediaType === expectedMediaType
+  return typeFromExtension?.mediaTypes.includes(expectedMediaType)
     ? { contentType: typeFromExtension.contentType, extension: typeFromExtension.extension }
     : null;
 }
 
-/** Downloads Telegram photos and MP4 videos and stores the originals under public Spaces URLs. */
+/** Downloads Telegram photos, MP4 videos and GIF/MP4 animations under public Spaces URLs. */
 export class SpacesAuctionImageStorage implements AuctionImageStorage {
   private readonly client: S3Client;
   private readonly cdnBase: string;

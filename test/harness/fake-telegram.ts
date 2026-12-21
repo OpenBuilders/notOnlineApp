@@ -84,6 +84,12 @@ export class FakeTelegram {
     return { file_id: fileId, file_unique_id: `u-${fileId}`, width: 1280, height: 720, duration: 12 };
   }
 
+  /** An animation sent by URL gets a reusable file_id, like Telegram does. */
+  private animation(media: string) {
+    const fileId = /^https?:/.test(media) ? `tg-animation-${this.fileSeq++}` : media;
+    return { file_id: fileId, file_unique_id: `u-${fileId}`, width: 640, height: 640, duration: 3 };
+  }
+
   private result(method: string, p: any): unknown {
     const msg = (extra: Record<string, unknown> = {}) => ({
       message_id: this.messageId++,
@@ -101,7 +107,7 @@ export class FakeTelegram {
       case 'sendVideo':
         return msg({ video: this.video(p.video) });
       case 'sendAnimation':
-        return msg({ animation: { file_id: `tg-anim-${this.messageId}`, file_unique_id: `u-anim-${this.messageId}` }, caption: p.caption });
+        return msg({ animation: this.animation(p.animation), caption: p.caption });
       case 'editMessageMedia':
         return msg({ message_id: p.message_id, photo: this.photoSizes(p.media.media), caption: p.media.caption });
       case 'sendMediaGroup':
@@ -181,6 +187,18 @@ export class FakeTelegram {
             height: 720,
             duration: 12,
             mime_type: 'video/mp4',
+          },
+          ...extra,
+        }),
+      animation: (fileId: string, extra: Record<string, unknown> = {}) =>
+        send({
+          animation: {
+            file_id: fileId,
+            file_unique_id: `u-${fileId}`,
+            width: 640,
+            height: 640,
+            duration: 3,
+            mime_type: 'image/gif',
           },
           ...extra,
         }),
