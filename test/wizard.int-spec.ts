@@ -30,9 +30,9 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
   afterEach(() => expect(tg.unansweredCallbacks()).toEqual([]));
 
   const lastText = () => tg.takeTexts().at(-1) ?? '';
-  /** The preview's lot message (text + Bid button). */
+  /** The preview's control message or media caption, with the Bid button. */
   const lotMessage = (calls: { method: string; payload: any }[]) =>
-    calls.find((c) => c.method === 'sendMessage' && c.payload.reply_markup?.inline_keyboard?.flat().some((b: any) => b.callback_data === 'wiz:preview:bid'))!;
+    calls.find((c) => c.payload.reply_markup?.inline_keyboard?.flat().some((b: any) => b.callback_data === 'wiz:preview:bid'))!;
 
   async function walkToPreview(
     opts: { photos?: string[]; media?: { mediaType: 'photo' | 'video' | 'animation'; fileId: string }[] } = {},
@@ -72,7 +72,7 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     const control = lotMessage(preview);
     expect(preview.indexOf(control)).toBeGreaterThan(preview.indexOf(album)); // text below the photos
     expect(control.payload.parse_mode).toBe('HTML');
-    expect(control.payload.text).toBe(
+    expect(control.payload.caption ?? control.payload.text).toBe(
       [
         '<b>Leica M3 &lt;1957&gt;</b>',
         'By <a href="https://leitz.example">Leitz</a>',
@@ -127,7 +127,10 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     await walkToPreview({ media: [{ mediaType: 'video', fileId: 'clip-A' }] });
 
     const preview = tg.take();
-    expect(preview.find((c) => c.method === 'sendVideo')!.payload.video).toBe('clip-A');
+    const video = preview.find((c) => c.method === 'sendVideo')!;
+    expect(video.payload.video).toBe('clip-A');
+    expect(video.payload.caption).toContain('Starting price: <b>$100</b>');
+    expect(video.payload.reply_markup.inline_keyboard[0][0].callback_data).toBe('wiz:preview:bid');
     await admin.press('wiz:draft');
 
     const lot = await prisma.auction.findFirstOrThrow({ include: { images: true } });
@@ -143,7 +146,10 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     await walkToPreview({ media: [{ mediaType: 'animation', fileId: 'gif-A' }] });
 
     const preview = tg.take();
-    expect(preview.find((c) => c.method === 'sendAnimation')!.payload.animation).toBe('gif-A');
+    const animation = preview.find((c) => c.method === 'sendAnimation')!;
+    expect(animation.payload.animation).toBe('gif-A');
+    expect(animation.payload.caption).toContain('Starting price: <b>$100</b>');
+    expect(animation.payload.reply_markup.inline_keyboard[0][0].callback_data).toBe('wiz:preview:bid');
     await admin.press('wiz:draft');
 
     const lot = await prisma.auction.findFirstOrThrow({ include: { images: true } });
@@ -158,9 +164,9 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
   it('re-asks on invalid input until it is valid', async () => {
     await admin.text('/new');
     await admin.press('wiz:images:done'); // no photos yet → nudged, stays on step 1
-    expect(tg.take().find((c) => c.method === 'answerCallbackQuery')!.payload.text).toBe('Send at least one photo or MP4 video.');
+    expect(tg.take().find((c) => c.method === 'answerCallbackQuery')!.payload.text).toBe('Send at least one photo, MP4 video or GIF/animation.');
     await admin.document('image/jpeg');
-    expect(lastText()).toMatch(/photo or MP4 video, not as a file/);
+    expect(lastText()).toMatch(/photo, MP4 video or GIF\/animation, not as a file/);
     await admin.photo('x');
     await admin.press('wiz:images:done');
     await admin.text('   '.padEnd(3)); // whitespace-only text
@@ -180,10 +186,12 @@ describe('admin bot flows (integration: real handlers + MySQL, fake Telegram)', 
     expect(lastText()).toMatch(/duration like/);
     await admin.text('90m');
     const calls = tg.take();
-    expect(calls.find((c) => c.method === 'sendPhoto')!.payload.photo).toBe('x'); // one photo: no album
+    const photo = calls.find((c) => c.method === 'sendPhoto')!;
+    expect(photo.payload.photo).toBe('x'); // one photo: no album or separate control message
     const control = lotMessage(calls);
-    expect(control.payload.text).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Starting price: <b>$1,250.50</b>');
-    expect(control.payload.text).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Runs for <b>1h 30m</b>');
+    expect(control).toBe(photo);
+    expect(control.payload.caption).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Starting price: <b>$1,250.50</b>');
+    expect(control.payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Runs for <b>1h 30m</b>');
     expect(control.payload.reply_markup.inline_keyboard[0][0].text).toBe('Bid $1,400'); // 1375.55 → $50 step
     await admin.press('wiz:cancel');
     expect(lastText()).toBe('Cancelled. Nothing was saved.');

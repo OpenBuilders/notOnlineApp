@@ -153,6 +153,7 @@ export class Publisher {
           endsAt,
           chatId: BigInt(groupChatId),
           controlMessageId: posted.messageId,
+          controlMessageFormat: posted.controlMessageFormat,
         },
       });
       if (r.count !== 1) return false;

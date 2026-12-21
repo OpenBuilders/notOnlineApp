@@ -81,13 +81,34 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     expect(groupPosts()).toHaveLength(1);
   });
 
-  it('a single photo is sent as a plain photo, then the lot text', async () => {
+  it('a single photo keeps the lot text and Bid button in its caption', async () => {
     const lot = await publishNow({ images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }] });
     await publisher.runOnce();
     const toGroup = tg.calls.filter((c) => c.payload.chat_id === GROUP);
-    expect(toGroup.map((c) => c.method)).toEqual(['sendPhoto', 'sendMessage']);
-    expect(toGroup[0].payload).toEqual({ chat_id: GROUP, photo: 'ph-1' });
-    expect(toGroup[1].payload.reply_markup.inline_keyboard).toEqual([[{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }]]);
+    expect(toGroup.map((c) => c.method)).toEqual(['sendPhoto']);
+    expect(toGroup[0].payload).toMatchObject({
+      chat_id: GROUP,
+      photo: 'ph-1',
+      parse_mode: 'HTML',
+      caption: expect.stringContaining('Starting price: <b>$100</b>'),
+      reply_markup: { inline_keyboard: [[{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }]] },
+    });
+  });
+
+  it('updates a single-media lot through its caption when cancelled', async () => {
+    const lot = await publishNow({ images: [{ fileId: 'ph-1', fileUniqueId: 'u1' }] });
+    await publisher.runOnce();
+    const live = (await auctions.findById(lot.id))!;
+    expect(live.controlMessageFormat).toBe('caption');
+
+    const admin = tg.user(ADMIN_ID, 'Ada');
+    await admin.text(`/cancel ${lot.id}`);
+    await admin.press(`adm:cancel:${lot.id}`);
+
+    const [edit] = tg.callsTo('editMessageCaption', GROUP);
+    expect(edit.payload).toMatchObject({ message_id: live.controlMessageId, parse_mode: 'HTML' });
+    expect(edit.payload.caption).toContain('✖️ <b>Auction cancelled</b>');
+    expect(edit.payload.reply_markup).toBeUndefined();
   });
 
   it('posts photos and videos together in one Telegram album', async () => {
@@ -113,7 +134,10 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     });
     await publisher.runOnce();
 
-    expect(tg.callsTo('sendVideo', GROUP)[0].payload.video).toBe('https://cdn.example.com/clip.mp4');
+    const video = tg.callsTo('sendVideo', GROUP)[0].payload;
+    expect(video.video).toBe('https://cdn.example.com/clip.mp4');
+    expect(video.caption).toContain('Starting price: <b>$100</b>');
+    expect(video.reply_markup.inline_keyboard[0][0].callback_data).toBe(`bid:${lot.id}:10500`);
     const a = await prisma.auction.findUniqueOrThrow({ where: { id: lot.id }, include: { images: true } });
     expect(a.images[0]).toMatchObject({
       mediaType: 'video',
@@ -128,7 +152,10 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     });
     await publisher.runOnce();
 
-    expect(tg.callsTo('sendAnimation', GROUP)[0].payload.animation).toBe('https://cdn.example.com/spin.gif');
+    const animation = tg.callsTo('sendAnimation', GROUP)[0].payload;
+    expect(animation.animation).toBe('https://cdn.example.com/spin.gif');
+    expect(animation.caption).toContain('Starting price: <b>$100</b>');
+    expect(animation.reply_markup.inline_keyboard[0][0].callback_data).toBe(`bid:${lot.id}:10500`);
     const a = await prisma.auction.findUniqueOrThrow({ where: { id: lot.id }, include: { images: true } });
     expect(a.images[0]).toMatchObject({
       mediaType: 'animation',
@@ -190,7 +217,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     expect(a.status).toBe('live');
     expect(a.endsAt!.getTime()).toBe(ends.getTime());
     expect(a.images[0]).toMatchObject({ fileId: expect.stringMatching(/^tg-file-/), sourceUrl: 'https://cdn.example.com/a.jpg' });
-    expect(groupPosts()[0].payload.text).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>3h</b>');
+    expect(tg.callsTo('sendPhoto', GROUP)[0].payload.caption).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>3h</b>');
     expect(dmsTo(ADMIN_ID)).toHaveLength(1);
     expect(dmsTo(ADMIN_2)).toHaveLength(1);
   });

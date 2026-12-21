@@ -23,6 +23,12 @@ enum AuctionMediaType {
   animation
 }
 
+/// The message form holding the dynamic auction text and Bid button.
+enum ControlMessageFormat {
+  text
+  caption
+}
+
 model User {
   id            Int      @id @default(autoincrement()) @db.UnsignedInt
   telegramId    BigInt   @unique(map: "uq_users_telegram_id") @map("telegram_id")
@@ -65,9 +71,10 @@ model Auction {
   closedAt        DateTime? @map("closed_at") @db.DateTime(3)
 
   // Group messages
-  chatId           BigInt? @map("chat_id")
-  controlMessageId Int?    @map("control_message_id")
-  resultMessageId  Int?    @map("result_message_id")
+  chatId               BigInt?              @map("chat_id")
+  controlMessageId     Int?                 @map("control_message_id")
+  controlMessageFormat ControlMessageFormat @default(text) @map("control_message_format")
+  resultMessageId      Int?                 @map("result_message_id")
 
   /// Admin who created the lot via the wizard; null for lots inserted directly into the DB.
   createdByUserId Int?     @map("created_by_user_id") @db.UnsignedInt

@@ -17,9 +17,12 @@ export interface LotPost {
   keyboard?: InlineKeyboard;
 }
 
+export type LotControlMessageFormat = 'text' | 'caption';
+
 export interface LotPostResult {
-  /** The text message with the lot info and buttons — the one that gets edited. */
+  /** The message with the lot info and buttons — the one that gets edited. */
   messageId: number;
+  controlMessageFormat: LotControlMessageFormat;
   /** The photo/video/animation message(s) above it. */
   photoMessageIds: number[];
   /** Telegram identifiers in order — cached after a URL-backed item is posted. */
@@ -66,16 +69,37 @@ export async function sendLotPost(api: Api, chatId: number, post: LotPost): Prom
   if (post.images.length !== 1 && post.images.some(isAnimation)) {
     throw new Error('a Telegram animation must be the only media item in a lot');
   }
-  const mediaMessages =
-    post.images.length === 1
-      ? [
-        isAnimation(post.images[0])
-          ? await api.sendAnimation(chatId, mediaSource(post.images[0]))
-          : isVideo(post.images[0])
-          ? await api.sendVideo(chatId, mediaSource(post.images[0]))
-          : await api.sendPhoto(chatId, mediaSource(post.images[0])),
-      ]
-      : await api.sendMediaGroup(chatId, post.images.map(mediaInput));
+  if (post.images.length === 1) {
+    const media = post.images[0];
+    const options = { caption: post.text, parse_mode: 'HTML' as const, reply_markup: post.keyboard };
+    if (isAnimation(media)) {
+      const message = await api.sendAnimation(chatId, mediaSource(media), options);
+      return {
+        messageId: message.message_id,
+        controlMessageFormat: 'caption',
+        photoMessageIds: [],
+        media: [{ fileId: message.animation.file_id, fileUniqueId: message.animation.file_unique_id }],
+      };
+    }
+    if (isVideo(media)) {
+      const message = await api.sendVideo(chatId, mediaSource(media), options);
+      return {
+        messageId: message.message_id,
+        controlMessageFormat: 'caption',
+        photoMessageIds: [],
+        media: [{ fileId: message.video.file_id, fileUniqueId: message.video.file_unique_id }],
+      };
+    }
+    const message = await api.sendPhoto(chatId, mediaSource(media), options);
+    return {
+      messageId: message.message_id,
+      controlMessageFormat: 'caption',
+      photoMessageIds: [],
+      media: [largestPhoto(message.photo)],
+    };
+  }
+
+  const mediaMessages = await api.sendMediaGroup(chatId, post.images.map(mediaInput));
   const photoMessageIds = mediaMessages.map((m) => m.message_id);
   try {
     const m = await api.sendMessage(chatId, post.text, {
@@ -85,6 +109,7 @@ export async function sendLotPost(api: Api, chatId: number, post: LotPost): Prom
     });
     return {
       messageId: m.message_id,
+      controlMessageFormat: 'text',
       photoMessageIds,
       media: mediaMessages.map((message) => {
         if ('animation' in message && isTelegramFile(message.animation)) {
