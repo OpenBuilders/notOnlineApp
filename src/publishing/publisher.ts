@@ -11,6 +11,7 @@ import { deleteMessagesQuietly, sendLotPost } from '../bot/lot-post';
 import type { Notifier } from '../bot/notifier';
 import type { PrismaService } from '../prisma/prisma.service';
 import { renderControl } from '../render/control-message';
+import { lotTitleHtml } from '../common/entities-html';
 
 export interface PublisherDeps {
   prisma: PrismaService;
@@ -89,7 +90,7 @@ export class Publisher {
       include: { leader: true, createdBy: true, images: { orderBy: { position: 'asc' } } },
     });
     const notifyIds = a.createdBy ? [fromDbId(a.createdBy.telegramId)] : this.d.adminIds;
-    const label = `#${a.id} “${escapeHtml(a.title)}”`;
+    const label = `#${a.id} “${lotTitleHtml(a)}”`;
 
     // Lots inserted straight into the DB aren't validated by the wizard.
     const problem =

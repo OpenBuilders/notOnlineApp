@@ -56,3 +56,24 @@ export function entitiesToHtml(text: string, entities: readonly MessageEntity[] 
   for (const e of open.reverse()) out += e.tags[1];
   return out;
 }
+
+const TG_EMOJI_RE = /<tg-emoji emoji-id="[^"]*">([^<]*)<\/tg-emoji>/g;
+
+/**
+ * The lot title as Telegram HTML, with the custom emoji from the lot text put back. The title is the
+ * plain first line of the lot text, so each custom emoji in that line of the HTML is matched, in
+ * order, to its fallback character in the title. Other formatting stays out (titles go inline).
+ */
+export function lotTitleHtml(lot: { title: string; description: string | null }): string {
+  let out = escapeHtml(lot.title);
+  if (!lot.description) return out;
+  const firstLine = /^\s*[^\n]*/.exec(lot.description)![0];
+  let from = 0;
+  for (const m of firstLine.matchAll(TG_EMOJI_RE)) {
+    const at = out.indexOf(m[1], from);
+    if (!m[1] || at === -1) break; // cut off by the title's length limit
+    out = out.slice(0, at) + m[0] + out.slice(at + m[1].length);
+    from = at + m[0].length;
+  }
+  return out;
+}

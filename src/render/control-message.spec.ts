@@ -37,14 +37,14 @@ describe('renderControlText', () => {
         leader: { username: null, firstName: 'Bob <3' }, endsAt: new Date(now.getTime() + 90 * 60_000) },
       now,
     );
-    expect(text).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Current bid: <b>$115</b>');
-    expect(text).toContain('<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Leader: Bob &lt;3 · 2 bids');
+    expect(text).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Current bid: <b>$115</b> · 2 bids');
+    expect(text).toContain('<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Leader: Bob &lt;3\n');
     expect(text).toContain('<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>1h 30m</b>');
   });
 
   it('prefers @username for the leader', () => {
     const text = renderControlText({ ...base, bidCount: 1, leader: { username: 'alice', firstName: 'Alice' } }, now);
-    expect(text).toContain('<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Leader: @alice · 1 bid');
+    expect(text).toContain('<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Leader: @alice\n');
   });
 });
 

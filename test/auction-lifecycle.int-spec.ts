@@ -79,7 +79,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       await rt.editQueue.processDue();
       const [edit] = groupEdits();
       expect(edit.payload.message_id).toBe(l.controlId);
-      expect(edit.payload.text).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Current bid: <b>$105</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Leader: @alice · 1 bid');
+      expect(edit.payload.text).toContain('<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Current bid: <b>$105</b> · 1 bid\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Leader: @alice\n');
       expect(edit.payload.reply_markup.inline_keyboard[0][0]).toEqual({ text: 'Bid $115', callback_data: `bid:${l.id}:11500` });
     });
 
@@ -298,7 +298,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       const announce = tg.callsTo('sendAnimation', GROUP).at(-1)!;
       expect(announce.payload.animation).toMatch(/^https:\/\/not\.ams3\.cdn\.digitaloceanspaces\.com\/auction\/finished\/([1-9]|10)\.gif$/);
       expect(announce.payload.caption).toBe(
-        'Leica M3 <tg-emoji emoji-id="5274071718950908765">📣</tg-emoji>\n\n<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Winning bid: <b>$135</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @bob\n<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Total bids: 4\n\n' +
+        'Leica M3\n\n<blockquote><tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Winning bid: <b>$135</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @bob\n<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Total bids: 4</blockquote>\n\n' +
           'Congrats, @bob! We’d love to hear the first thing you make on it\n\nAnd thanks to everyone who took part',
       );
       expect(announce.payload.reply_parameters).toEqual({ message_id: l.controlId, allow_sending_without_reply: true });
@@ -334,9 +334,9 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       nowMs = l.endsAt.getTime();
       await rt.tick();
       expect(tg.callsTo('sendAnimation', GROUP).at(-1)!.payload.caption).toBe(
-        'NotPod Classic 1 of 3 <tg-emoji emoji-id="5274071718950908765">📣</tg-emoji>\n\n<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Winning bid: <b>$105</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @alice\n<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Total bids: 1\n\n' +
+        'NotPod Classic 1 of 3\n\n<blockquote><tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Winning bid: <b>$105</b>\n<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> Winner: @alice\n<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Total bids: 1</blockquote>\n\n' +
           'Congrats, @alice! We’d love to hear the first thing you make on it\n\nAnd thanks to everyone who took part\n\n' +
-          '<tg-emoji emoji-id="5273928391597274206">⚫️</tg-emoji><tg-emoji emoji-id="5271736171569917267">⚫️</tg-emoji><tg-emoji emoji-id="5271736171569917267">⚫️</tg-emoji><tg-emoji emoji-id="5273940889952101881">⚫️</tg-emoji>\n\nNext up: NotPod Classic 2 of 3\n\nWe’ll announce the start time here soon',
+          '<tg-emoji emoji-id="5273928391597274206">⎯️</tg-emoji><tg-emoji emoji-id="5271736171569917267">⎯️</tg-emoji><tg-emoji emoji-id="5271736171569917267">⎯️</tg-emoji><tg-emoji emoji-id="5273940889952101881">⎯️</tg-emoji>\n\nNext up: NotPod Classic 2 of 3\n\nWe’ll announce the start time here soon',
       );
     });
 

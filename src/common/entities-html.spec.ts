@@ -1,4 +1,4 @@
-import { entitiesToHtml } from './entities-html';
+import { entitiesToHtml, lotTitleHtml } from './entities-html';
 
 describe('entitiesToHtml', () => {
   it('escapes plain text', () => expect(entitiesToHtml('a <b> & "c"')).toBe('a &lt;b&gt; &amp; &quot;c&quot;'));
@@ -41,4 +41,21 @@ describe('entitiesToHtml', () => {
       '<pre><code class="language-js">x=1</code></pre>',
     );
   });
+});
+
+describe('lotTitleHtml', () => {
+  const e = (id: string, c: string) => `<tg-emoji emoji-id="${id}">${c}</tg-emoji>`;
+
+  it('puts the custom emoji from the lot text back into the title', () =>
+    expect(lotTitleHtml({ title: 'NotPod Classic ⚫️', description: `<b>NotPod Classic ${e('7', '⚫️')}</b>\nProject: NotPod` }))
+      .toBe(`NotPod Classic ${e('7', '⚫️')}`));
+
+  it('matches repeated fallback characters in order', () =>
+    expect(lotTitleHtml({ title: '🔥 a 🔥', description: `${e('1', '🔥')} a ${e('2', '🔥')}` })).toBe(`${e('1', '🔥')} a ${e('2', '🔥')}`));
+
+  it('ignores emoji after the first line and escapes the title', () =>
+    expect(lotTitleHtml({ title: 'A & B', description: `A &amp; B\n${e('1', '&')}` })).toBe('A &amp; B'));
+
+  it('falls back to the escaped title for old lots', () =>
+    expect(lotTitleHtml({ title: '<x>', description: null })).toBe('&lt;x&gt;'));
 });

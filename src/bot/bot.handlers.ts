@@ -15,6 +15,7 @@ import { BID_CALLBACK_RE, bidCallbackData, leaderName } from '../render/control-
 import type { BotContext } from './bot.context';
 import type { BotDeps } from './bot.deps';
 import { NEW_AUCTION, newAuctionConversation } from './wizard/new-auction.conversation';
+import { lotTitleHtml } from '../common/entities-html';
 
 const ADMIN_COMMANDS = ['new', 'list', 'cancel', 'publish'];
 
@@ -93,7 +94,7 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
     if (!lot) return ctx.reply(`Lot #${id.value} not found.`);
     if (lot.status === 'closed' || lot.status === 'cancelled') return ctx.reply(`Lot #${lot.id} is already ${lot.status}.`);
     const bids = lot.bidCount ? ` with ${lot.bidCount} ${lot.bidCount === 1 ? 'bid' : 'bids'}` : '';
-    return ctx.reply(`Cancel lot #${lot.id} “${escapeHtml(lot.title)}” (${lot.status}${bids})?`, {
+    return ctx.reply(`Cancel lot #${lot.id} “${lotTitleHtml(lot)}” (${lot.status}${bids})?`, {
       ...html,
       reply_markup: new InlineKeyboard().text('Yes, cancel it', `adm:cancel:${lot.id}`).text('No', 'adm:keep'),
     });
@@ -148,7 +149,7 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
         a.status === 'live' && a.endsAt ? ` · ends in ${formatRemaining(a.endsAt.getTime() - now)}`
         : a.status === 'closed' && v.leader ? ` · won by ${escapeHtml(leaderName(v.leader))}`
         : '';
-      return `${STATUS_ICON[a.status]} <b>#${a.id}</b> ${escapeHtml(a.title)} — ${price}${extra}`;
+      return `${STATUS_ICON[a.status]} <b>#${a.id}</b> ${lotTitleHtml(a)} — ${price}${extra}`;
     });
     return ctx.reply(`<b>Recent lots</b>\n${lines.join('\n')}`, html);
   });
@@ -233,7 +234,7 @@ function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
             caption: [
               `<b>${formatUsd(r.amountCents)}</b>`,
               '',
-              `New bid from ${escapeHtml(leaderName(r.bidder))} on ${escapeHtml(r.auction.title)}`,
+              `New bid from ${escapeHtml(leaderName(r.bidder))} on ${lotTitleHtml(r.auction)}`,
               '',
               `${escapeHtml(leaderName(prev))}, you’ve been outbid`,
             ].join('\n'),
@@ -253,7 +254,7 @@ function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
         const link = r.auction.controlMessageId ? messageLink(chatId, r.auction.controlMessageId) : null;
         await deps.notifier.dmOne(
           fromDbId(prev.telegramId),
-          `You were outbid on “${escapeHtml(r.auction.title)}”, now <b>${formatUsd(r.amountCents)}</b>.`,
+          `You were outbid on “${lotTitleHtml(r.auction)}”, now <b>${formatUsd(r.amountCents)}</b>.`,
           link ? { keyboard: new InlineKeyboard().url('Go to group', link) } : {},
         );
       }

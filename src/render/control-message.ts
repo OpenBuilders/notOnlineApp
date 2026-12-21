@@ -37,7 +37,6 @@ const customEmoji = (id: string, fallback: string) => `<tg-emoji emoji-id="${id}
 export const EMOJI_PRICE = customEmoji('5355301713865645841', '💰');
 export const EMOJI_LEADER = customEmoji('5336839569310523751', '👑');
 export const EMOJI_TIMER = customEmoji('5336854395537629179', '⏳');
-export const EMOJI_ANNOUNCE = customEmoji('5274071718950908765', '📣');
 /** Four-piece divider: left cap, two middles, right cap. */
 export const EMOJI_DIVIDER = ['5273928391597274206', '5271736171569917267', '5271736171569917267', '5273940889952101881']
   .map((id) => customEmoji(id, '⎯️'))
@@ -49,8 +48,8 @@ const plural = (n: number) => `${n} ${n === 1 ? 'bid' : 'bids'}`;
 export function renderControlText(v: LotView, now: Date): string {
   const lines = renderHead(v);
   if (v.bidCount > 0 && v.leader) {
-    lines.push(`${EMOJI_PRICE} Current bid: <b>${formatUsd(v.currentPriceCents)}</b>`);
-    lines.push(`${EMOJI_LEADER} Leader: ${escapeHtml(leaderName(v.leader))} · ${plural(v.bidCount)}`);
+    lines.push(`${EMOJI_PRICE} Current bid: <b>${formatUsd(v.currentPriceCents)}</b> · ${plural(v.bidCount)}`);
+    lines.push(`${EMOJI_LEADER} Leader: ${escapeHtml(leaderName(v.leader))}`);
   } else {
     lines.push(`${EMOJI_PRICE} Starting price: <b>${formatUsd(v.startPriceCents)}</b>`);
     lines.push(`${EMOJI_LEADER} No bids yet`);
