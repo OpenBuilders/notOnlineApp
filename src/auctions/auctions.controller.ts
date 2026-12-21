@@ -2,7 +2,7 @@ import { Controller, Get, NotFoundException, Param, ParseIntPipe } from '@nestjs
 import { lotDescriptionHtml, stripEmoji } from '../common/html';
 import { toCents } from '../common/money';
 import { nextBidCents } from '../domain/pricing';
-import { AuctionStatus, Prisma } from '../generated/prisma/client';
+import { AuctionMediaType, AuctionStatus, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 const select = {
@@ -15,7 +15,7 @@ const select = {
   bidCount: true,
   endsAt: true,
   images: {
-    select: { sourceUrl: true },
+    select: { sourceUrl: true, mediaType: true },
     orderBy: { position: 'asc' },
   },
 } satisfies Prisma.AuctionSelect;
@@ -47,6 +47,8 @@ export interface AuctionPriceDto {
   endsAt: string | null;
   /** Public source URLs, ordered for the product carousel. */
   images: string[];
+  /** Public lot media, ordered for clients that render both photos and videos. */
+  media: { type: AuctionMediaType; sourceUrl: string }[];
 }
 
 /** A bid as it was placed. `createdAt` is an ISO timestamp so clients can render a live “5 min ago”. */
@@ -70,7 +72,10 @@ function toDto(a: Row): AuctionPriceDto {
     nextBidUsd: a.status === AuctionStatus.live ? nextBidCents(cents, a.bidStepPct.toNumber()) / 100 : null,
     bidCount: a.bidCount,
     endsAt: a.endsAt?.toISOString() ?? null,
-    images: a.images.flatMap((image) => (image.sourceUrl ? [image.sourceUrl] : [])),
+    // Keep the existing photo-only field stable for current web clients. New clients use `media`
+    // to render video items correctly instead of attempting to put an MP4 in an <img> element.
+    images: a.images.flatMap((image) => (image.mediaType === AuctionMediaType.photo && image.sourceUrl ? [image.sourceUrl] : [])),
+    media: a.images.flatMap((image) => (image.sourceUrl ? [{ type: image.mediaType, sourceUrl: image.sourceUrl }] : [])),
   };
 }
 

@@ -78,6 +78,12 @@ export class FakeTelegram {
     ];
   }
 
+  /** A video sent by URL gets a reusable file_id, like Telegram does. */
+  private video(media: string) {
+    const fileId = /^https?:/.test(media) ? `tg-video-${this.fileSeq++}` : media;
+    return { file_id: fileId, file_unique_id: `u-${fileId}`, width: 1280, height: 720, duration: 12 };
+  }
+
   private result(method: string, p: any): unknown {
     const msg = (extra: Record<string, unknown> = {}) => ({
       message_id: this.messageId++,
@@ -92,12 +98,19 @@ export class FakeTelegram {
         return msg({ sticker: { file_id: p.sticker } });
       case 'sendPhoto':
         return msg({ photo: this.photoSizes(p.photo) });
+      case 'sendVideo':
+        return msg({ video: this.video(p.video) });
       case 'sendAnimation':
         return msg({ animation: { file_id: `tg-anim-${this.messageId}`, file_unique_id: `u-anim-${this.messageId}` }, caption: p.caption });
       case 'editMessageMedia':
         return msg({ message_id: p.message_id, photo: this.photoSizes(p.media.media), caption: p.media.caption });
       case 'sendMediaGroup':
-        return p.media.map((m: any) => msg({ photo: this.photoSizes(m.media), media_group_id: 'mg' }));
+        return p.media.map((m: any) =>
+          msg({
+            ...(m.type === 'video' ? { video: this.video(m.media) } : { photo: this.photoSizes(m.media) }),
+            media_group_id: 'mg',
+          }),
+        );
       case 'getChatMember':
         return { status: this.memberStatus.get(p.user_id) ?? 'member', user: { id: p.user_id, is_bot: false, first_name: 'U' } };
       default:
@@ -157,6 +170,18 @@ export class FakeTelegram {
             { file_id: `${fileId}-small`, file_unique_id: `u-${fileId}-s`, width: 90, height: 90 },
             { file_id: fileId, file_unique_id: `u-${fileId}`, width: 1280, height: 960 },
           ],
+          ...extra,
+        }),
+      video: (fileId: string, extra: Record<string, unknown> = {}) =>
+        send({
+          video: {
+            file_id: fileId,
+            file_unique_id: `u-${fileId}`,
+            width: 1280,
+            height: 720,
+            duration: 12,
+            mime_type: 'video/mp4',
+          },
           ...extra,
         }),
       document: (mime: string) => send({ document: { file_id: 'doc-1', file_unique_id: 'u-doc-1', mime_type: mime } }),

@@ -23,11 +23,11 @@ Things to try: press Bid twice quickly, press an old button after someone outbid
 
 ## Publishing
 
-Every 5 seconds the bot checks for `scheduled` lots whose `starts_at` has passed. That covers *Publish now* in the wizard, `/publish <id>`, and lots inserted directly into the database. Each due lot is posted to `GROUP_CHAT_ID` as **its photos** (an album with 2+ photos, a plain photo otherwise), followed by **a text message** holding the lot text (title and description, with the admin's formatting), price, leader and countdown, with a **Bid $X** button while the lot is live. Telegram can't attach buttons to an album, so the text message is the one that gets edited; after closing or cancelling its text changes and the button is removed.
+Every 5 seconds the bot checks for `scheduled` lots whose `starts_at` has passed. That covers *Publish now* in the wizard, `/publish <id>`, and lots inserted directly into the database. Each due lot is posted to `GROUP_CHAT_ID` as **its media** (an album with 2+ photos/MP4 videos, a plain message otherwise), followed by **a text message** holding the lot text (title and description, with the admin's formatting), price, leader and countdown, with a **Bid $X** button while the lot is live. Telegram can't attach buttons to an album, so the text message is the one that gets edited; after closing or cancelling its text changes and the button is removed.
 
 - **Going live:** the lot becomes `live` and `ends_at` is set to the posting time plus the duration (an `ends_at` set in the database is kept). The admin who created the lot gets a DM with a link to the post; for lots inserted into the DB, all admins do.
 - **No double posts:** a lot can't be posted twice, even if the app crashes or the lot is cancelled mid-post. If Telegram rejects a post (e.g. the bot isn't an admin in the group), the admins get one DM, and the bot keeps retrying with backoff.
-- **Not published:** lots with no images, or whose `ends_at` has already passed, are cancelled and the admins are told why.
+- **Not published:** lots with no media, or whose `ends_at` has already passed, are cancelled and the admins are told why.
 - **`/cancel` on a live lot:** its group post changes to “Auction cancelled” and the Bid button is removed.
 
 ## Quick start (local)
@@ -65,7 +65,7 @@ Or run everything in Docker: `docker compose up -d --build`. On start, the app c
 | `WEBHOOK_URL` | webhook | | Public HTTPS URL of `POST /telegram/webhook` |
 | `WEBHOOK_SECRET` | webhook | | 16–256 chars `[A-Za-z0-9_-]`, e.g. `openssl rand -hex 32`; checked on every webhook call |
 | `TELEGRAM_API_ROOT` | | `https://api.telegram.org` | Self-hosted Bot API server, if any |
-| `SPACES_ACCESS_KEY_ID` / `SPACES_SECRET_ACCESS_KEY` | ✅ | | DigitalOcean Spaces access key used to copy Telegram photos |
+| `SPACES_ACCESS_KEY_ID` / `SPACES_SECRET_ACCESS_KEY` | ✅ | | DigitalOcean Spaces access key used to copy Telegram photos and videos |
 | `SPACES_REGION` / `SPACES_BUCKET` | ✅ | | Spaces region (for example `ams3`) and bucket name |
 | `SPACES_CDN_BASE` | ✅ | | Public CDN base, e.g. `https://bucket.ams3.cdn.digitaloceanspaces.com` |
 | `PORT` | | `3000` | HTTP port (`/health`, webhook) |
@@ -80,13 +80,13 @@ Or run everything in Docker: `docker compose up -d --build`. On start, the app c
 
 | Command | |
 |---|---|
-| `/new` | Step-by-step wizard: photos (1–5) → lot text (title + description in one formatted message; the first line names the lot) → starting price → bid step (default 5%) → duration (default 24h) → **preview** → *Publish now* / *Save draft* / *Cancel* |
+| `/new` | Step-by-step wizard: 1–5 photos and MP4 videos (mixed albums allowed) → lot text (title + description in one formatted message; the first line names the lot) → starting price → bid step (default 5%) → duration (default 24h) → **preview** → *Publish now* / *Save draft* / *Cancel* |
 | `/cancel` | While the wizard is open: stop it |
 | `/cancel <id>` | Cancel a draft, scheduled or live lot (asks for confirmation) |
 | `/publish <id>` | Publish a draft |
 | `/list` | The 20 most recent lots |
 
-Photos uploaded through the wizard are first accepted by Telegram, then copied to DigitalOcean Spaces before the lot is saved. The public CDN URLs are stored in `auction_images.source_url`; a failed copy is reported to the admin in Telegram and leaves no lot behind. Lots can also be inserted straight into the database with `status = 'scheduled'`, `starts_at` and an `auction_images.source_url`. Existing rows with a Telegram `file_id` remain supported for backwards compatibility.
+Photos and MP4 videos uploaded through the wizard are first accepted by Telegram, then copied to DigitalOcean Spaces before the lot is saved. The public CDN URLs are stored in `auction_images.source_url`; `auction_images.media_type` tells clients whether each item is a photo or video. A failed copy is reported to the admin in Telegram and leaves no lot behind. Lots can also be inserted straight into the database with `status = 'scheduled'`, `starts_at`, an `auction_images.source_url`, and `media_type = 'video'` for MP4 video. Existing rows default to `photo` and remain supported for backwards compatibility.
 
 ## Bidding
 

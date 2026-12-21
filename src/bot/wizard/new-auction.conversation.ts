@@ -17,7 +17,9 @@ import { sendLotPost } from '../lot-post';
 
 export const NEW_AUCTION = 'newAuction';
 
-export const MAX_IMAGES = 5;
+export const MAX_MEDIA = 5;
+/** @deprecated Use MAX_MEDIA: a lot can now also contain MP4 videos. */
+export const MAX_IMAGES = MAX_MEDIA;
 export const DEFAULT_STEP_PCT = 5;
 export const DEFAULT_DURATION_MIN = 24 * 60;
 const STEPS = 5;
@@ -32,11 +34,11 @@ const CB = {
   cancel: 'wiz:cancel',
 };
 
-type WizardImage = NewAuctionInput['images'][number];
+type WizardMedia = NewAuctionInput['images'][number];
 
 /**
  * /new — step-by-step lot creation:
- * images → lot text → start price → bid step → duration
+ * photos/videos → lot text → start price → bid step → duration
  * → preview → publish now / save draft / cancel.
  *
  * Runs inside @grammyjs/conversations (replay-based): no side effects outside
@@ -95,24 +97,41 @@ export function newAuctionConversation(deps: BotDeps) {
       html,
     );
 
-    // 1. Images ---------------------------------------------------------------------------
+    // 1. Media ----------------------------------------------------------------------------
     await ctx.reply(
-      `${header(1, 'Photos')}\nSend 1–${MAX_IMAGES} photos (as photos, not files). You can send them as an album.`,
+      `${header(1, 'Media')}\nSend 1–${MAX_MEDIA} photos or MP4 videos (not as files). You can mix them in an album.`,
       html,
     );
-    const images: WizardImage[] = [];
+    const images: WizardMedia[] = [];
     let statusId: number | undefined;
-    while (images.length < MAX_IMAGES) {
+    while (images.length < MAX_MEDIA) {
       const u = await conversation.wait();
       const photo = u.message?.photo;
       if (photo?.length) {
         const largest = photo[photo.length - 1];
-        images.push({ fileId: largest.file_id, fileUniqueId: largest.file_unique_id });
+        images.push({ fileId: largest.file_id, fileUniqueId: largest.file_unique_id, mediaType: 'photo' });
         // Keep a single status line at the bottom instead of one reply per photo.
         if (statusId) await u.api.deleteMessage(u.chat!.id, statusId).catch(() => undefined);
         statusId = undefined;
-        if (images.length < MAX_IMAGES) {
-          const m = await u.reply(`🖼 ${images.length}/${MAX_IMAGES} photos. Send more, or tap Done.`, {
+        if (images.length < MAX_MEDIA) {
+          const m = await u.reply(`📎 ${images.length}/${MAX_MEDIA} media items. Send more, or tap Done.`, {
+            reply_markup: new InlineKeyboard().text('✅ Done', CB.imagesDone),
+          });
+          statusId = m.message_id;
+        }
+        continue;
+      }
+      const video = u.message?.video;
+      if (video) {
+        if (video.mime_type && video.mime_type !== 'video/mp4') {
+          await u.reply('Please send an MP4 video. Other video formats are not supported by Telegram video posts.');
+          continue;
+        }
+        images.push({ fileId: video.file_id, fileUniqueId: video.file_unique_id, mediaType: 'video' });
+        if (statusId) await u.api.deleteMessage(u.chat!.id, statusId).catch(() => undefined);
+        statusId = undefined;
+        if (images.length < MAX_MEDIA) {
+          const m = await u.reply(`📎 ${images.length}/${MAX_MEDIA} media items. Send more, or tap Done.`, {
             reply_markup: new InlineKeyboard().text('✅ Done', CB.imagesDone),
           });
           statusId = m.message_id;
@@ -124,15 +143,15 @@ export function newAuctionConversation(deps: BotDeps) {
         await clearKeyboard(u);
         break;
       }
-      if (u.message?.document?.mime_type?.startsWith('image/')) {
-        await u.reply('Please send it as a photo, not as a file (untick “Send as file”).');
+      if (u.message?.document?.mime_type?.match(/^(image|video)\//)) {
+        await u.reply('Please send it as a photo or MP4 video, not as a file (untick “Send as file”).');
         continue;
       }
-      await nudge(u, images.length ? 'Send another photo, or tap Done.' : 'Send at least one photo.');
+      await nudge(u, images.length ? 'Send another photo or MP4 video, or tap Done.' : 'Send at least one photo or MP4 video.');
     }
-    if (images.length === MAX_IMAGES) {
+    if (images.length === MAX_MEDIA) {
       if (statusId) await ctx.api.deleteMessage(ctx.chat!.id, statusId).catch(() => undefined);
-      await ctx.reply(`🖼 ${MAX_IMAGES}/${MAX_IMAGES} photos — that’s the maximum. Any extra photos are ignored.`);
+      await ctx.reply(`📎 ${MAX_MEDIA}/${MAX_MEDIA} media items — that’s the maximum. Any extra media is ignored.`);
     }
 
     // 2. Lot text ------------------------------------------------------------------------
@@ -232,10 +251,10 @@ export function newAuctionConversation(deps: BotDeps) {
             return lot.id;
           });
         } catch (error) {
-          deps.logger.error({ err: error, adminId: from.id }, 'auction image upload failed');
+          deps.logger.error({ err: error, adminId: from.id }, 'auction media upload failed');
           await u.reply(
             error instanceof AuctionImageUploadError
-              ? '⚠️ Couldn’t upload the photos to image storage. The lot was not saved. Please try again.'
+              ? '⚠️ Couldn’t upload the media to storage. The lot was not saved. Please try again.'
               : '⚠️ Couldn’t save the lot. Please try again.',
           );
           return;

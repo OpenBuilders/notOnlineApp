@@ -8,8 +8,8 @@ export const ADMIN_ID = 111_111;
 export const silent = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
 const fakeImageStorage: AuctionImageStorage = {
-  async upload(auctionId, position) {
-    const key = `test/auction/${auctionId}/${position}.jpg`;
+  async upload(auctionId, position, media) {
+    const key = `test/auction/${auctionId}/${position}.${media.mediaType === 'video' ? 'mp4' : 'jpg'}`;
     return { key, sourceUrl: `https://images.example/spaces/${key}` };
   },
   async delete() {},

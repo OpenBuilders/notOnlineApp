@@ -16,6 +16,12 @@ enum AuctionStatus {
   cancelled
 }
 
+/// How this item is rendered by Telegram. Existing rows default to a photo.
+enum AuctionMediaType {
+  photo
+  video
+}
+
 model User {
   id            Int      @id @default(autoincrement()) @db.UnsignedInt
   telegramId    BigInt   @unique(map: "uq_users_telegram_id") @map("telegram_id")
@@ -76,20 +82,19 @@ model Auction {
   @@map("auctions")
 }
 
-
 model AuctionImage {
-  id           Int     @id @default(autoincrement()) @db.UnsignedInt
-  auctionId    Int     @map("auction_id") @db.UnsignedInt
-  auction      Auction @relation(fields: [auctionId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_auction_images_auction")
-  position     Int     @db.UnsignedTinyInt
-  fileId       String? @map("file_id") @db.VarChar(255)
-  fileUniqueId String? @map("file_unique_id") @db.VarChar(64)
-  sourceUrl    String? @map("source_url") @db.VarChar(1024)
+  id           Int              @id @default(autoincrement()) @db.UnsignedInt
+  auctionId    Int              @map("auction_id") @db.UnsignedInt
+  auction      Auction          @relation(fields: [auctionId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_auction_images_auction")
+  position     Int              @db.UnsignedTinyInt
+  mediaType    AuctionMediaType @default(photo) @map("media_type")
+  fileId       String?          @map("file_id") @db.VarChar(255)
+  fileUniqueId String?          @map("file_unique_id") @db.VarChar(64)
+  sourceUrl    String?          @map("source_url") @db.VarChar(1024)
 
   @@unique([auctionId, position], map: "uq_auction_images_position")
   @@map("auction_images")
 }
-
 
 model Bid {
   id              BigInt    @id @default(autoincrement()) @db.UnsignedBigInt

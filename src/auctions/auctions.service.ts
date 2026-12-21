@@ -5,16 +5,17 @@ import type { LotView } from '../render/control-message';
 import {
   AuctionImageUploadError,
   type AuctionImageStorage,
-  type TelegramAuctionImage,
+  type AuctionMediaType,
+  type TelegramAuctionMedia,
 } from '../storage/auction-image-storage';
 
-type PublicUrlAuctionImage = { sourceUrl: string };
-type NewAuctionImage = TelegramAuctionImage | PublicUrlAuctionImage;
+export type PublicUrlAuctionMedia = { sourceUrl: string; mediaType?: AuctionMediaType };
+export type NewAuctionMedia = TelegramAuctionMedia | PublicUrlAuctionMedia;
 
 export interface NewAuctionInput {
   title: string;
-  /** Photos received from Telegram, or a public URL for a lot imported directly into the DB. */
-  images: NewAuctionImage[];
+  /** Photos/videos received from Telegram, or public URLs for a lot imported directly into the DB. */
+  images: NewAuctionMedia[];
   /** The lot text as Telegram HTML; `title` is its first line. */
   descriptionHtml: string;
   startPriceCents: number;
@@ -61,8 +62,13 @@ export class AuctionsService {
         images: {
           create: input.images.map((image, position) =>
             'sourceUrl' in image
-              ? { position, sourceUrl: image.sourceUrl }
-              : { position, fileId: image.fileId, fileUniqueId: image.fileUniqueId },
+              ? { position, sourceUrl: image.sourceUrl, mediaType: image.mediaType ?? 'photo' }
+              : {
+                position,
+                fileId: image.fileId,
+                fileUniqueId: image.fileUniqueId,
+                mediaType: image.mediaType ?? 'photo',
+              },
           ),
         },
       },
@@ -71,7 +77,7 @@ export class AuctionsService {
     const uploadedKeys: string[] = [];
     try {
       for (const [position, image] of input.images.entries()) {
-        // Directly-created lots can already have a public source URL. Bot-uploaded photos
+        // Directly-created lots can already have a public source URL. Bot-uploaded media
         // are copied from Telegram to Spaces and then published from the CDN URL instead.
         if ('sourceUrl' in image) continue;
         const stored = await this.imageStorage.upload(auction.id, position, image);

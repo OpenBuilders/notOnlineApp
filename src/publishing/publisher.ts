@@ -155,10 +155,10 @@ export class Publisher {
         },
       });
       if (r.count !== 1) return false;
-      // Cache the Telegram file_ids of photos sent by URL.
+      // Cache Telegram file_ids for media sent by URL.
       for (const [i, im] of a.images.entries()) {
-        const photo = posted.photos[i];
-        if (!im.fileId && photo) await tx.auctionImage.update({ where: { id: im.id }, data: photo });
+        const media = posted.media[i];
+        if (!im.fileId && media) await tx.auctionImage.update({ where: { id: im.id }, data: media });
       }
       return true;
     });

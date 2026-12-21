@@ -90,6 +90,38 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
     expect(toGroup[1].payload.reply_markup.inline_keyboard).toEqual([[{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }]]);
   });
 
+  it('posts photos and videos together in one Telegram album', async () => {
+    await publishNow({
+      images: [
+        { fileId: 'ph-1', fileUniqueId: 'u1', mediaType: 'photo' },
+        { fileId: 'video-1', fileUniqueId: 'uv1', mediaType: 'video' },
+      ],
+    });
+    await publisher.runOnce();
+
+    const toGroup = tg.calls.filter((c) => c.payload.chat_id === GROUP);
+    expect(toGroup.map((c) => c.method)).toEqual(['sendMediaGroup', 'sendMessage']);
+    expect(toGroup[0].payload.media).toEqual([
+      { type: 'photo', media: 'ph-1' },
+      { type: 'video', media: 'video-1' },
+    ]);
+  });
+
+  it('posts a single video with sendVideo and caches its Telegram file id', async () => {
+    const lot = await publishNow({
+      images: [{ sourceUrl: 'https://cdn.example.com/clip.mp4', mediaType: 'video' }],
+    });
+    await publisher.runOnce();
+
+    expect(tg.callsTo('sendVideo', GROUP)[0].payload.video).toBe('https://cdn.example.com/clip.mp4');
+    const a = await prisma.auction.findUniqueOrThrow({ where: { id: lot.id }, include: { images: true } });
+    expect(a.images[0]).toMatchObject({
+      mediaType: 'video',
+      fileId: expect.stringMatching(/^tg-video-/),
+      sourceUrl: 'https://cdn.example.com/clip.mp4',
+    });
+  });
+
   it('a mention of the bot in the group gets a random "nothing live" reply only while nothing is live', async () => {
     const bob = tg.user(444_444, 'Bob');
     const mention = (text: string, at = text.indexOf('@'), len = 'test_auction_bot'.length + 1) =>
