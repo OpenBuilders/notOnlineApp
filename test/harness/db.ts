@@ -23,7 +23,7 @@ export async function truncateAll(prisma: PrismaService) {
   if (!db.endsWith('_test')) throw new Error(`Refusing to truncate ${db}`);
   await prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 0');
-    for (const t of ['bids', 'auction_images', 'auctions', 'users']) await tx.$executeRawUnsafe(`TRUNCATE TABLE \`${t}\``);
+    for (const t of ['deposit_events', 'deposits', 'bids', 'auction_images', 'auctions', 'users']) await tx.$executeRawUnsafe(`TRUNCATE TABLE \`${t}\``);
     await tx.$executeRawUnsafe('SET FOREIGN_KEY_CHECKS = 1');
   });
 }

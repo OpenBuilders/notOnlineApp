@@ -119,10 +119,19 @@ export class FakeTelegram {
         );
       case 'getChatMember':
         return { status: this.memberStatus.get(p.user_id) ?? 'member', user: { id: p.user_id, is_bot: false, first_name: 'U' } };
+      case 'sendInvoice':
+        return msg({ invoice: { title: p.title, currency: p.currency, total_amount: p.prices[0].amount } });
+      case 'getChat':
+        return { id: p.chat_id, type: 'supergroup', title: 'Auctions', invite_link: 'https://t.me/+invite' };
+      case 'getStarTransactions':
+        return { transactions: this.starTransactions.slice(p.offset ?? 0, (p.offset ?? 0) + (p.limit ?? 100)) };
       default:
         return true;
     }
   }
+
+  /** The bot's Star transactions, oldest first. */
+  readonly starTransactions: any[] = [];
 
   /** getChatMember answers: status per user id (default 'member'). */
   readonly memberStatus = new Map<number, string>();
@@ -221,6 +230,25 @@ export class FakeTelegram {
           },
         } as Update);
       },
+      /** Telegram asks whether a payment may go ahead. Returns the bot's answer. */
+      preCheckout: async (payload: string, amount: number, currency = 'XTR') => {
+        const id = `pcq-${this.updateId}`;
+        await this.bot.handleUpdate({
+          update_id: this.updateId++,
+          pre_checkout_query: { id, from, currency, total_amount: amount, invoice_payload: payload },
+        } as Update);
+        return this.calls.find((c) => c.method === 'answerPreCheckoutQuery' && c.payload.pre_checkout_query_id === id)?.payload as
+          { ok: boolean; error_message?: string } | undefined;
+      },
+      paid: (payload: string, amount: number, chargeId: string) =>
+        send({
+          successful_payment: {
+            currency: 'XTR', total_amount: amount, invoice_payload: payload,
+            telegram_payment_charge_id: chargeId, provider_payment_charge_id: '',
+          },
+        }),
+      refunded: (payload: string, amount: number, chargeId: string) =>
+        send({ refunded_payment: { currency: 'XTR', total_amount: amount, invoice_payload: payload, telegram_payment_charge_id: chargeId } }),
       /** A text message in a group; `entities` is its formatting (e.g. a mention). */
       textInGroup: (groupId: number, text: string, entities: Record<string, unknown>[] = []) =>
         this.bot.handleUpdate({
@@ -256,7 +284,7 @@ export class FakeTelegram {
           },
         } as Update);
         const answer = this.calls.find((c) => c.method === 'answerCallbackQuery' && c.payload.callback_query_id === id);
-        return answer?.payload as { text?: string; show_alert?: boolean } | undefined;
+        return answer?.payload as { text?: string; show_alert?: boolean; url?: string } | undefined;
       },
     };
   }

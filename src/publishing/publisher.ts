@@ -20,6 +20,7 @@ export interface PublisherDeps {
   groupChatId: number;
   adminIds: number[];
   logger: BotLogger;
+  joinUrl: () => string;
   now?: () => Date;
 }
 
@@ -110,7 +111,7 @@ export class Publisher {
 
     const endsAt = a.endsAt ?? new Date(now.getTime() + a.durationMinutes * 60_000);
     const view = { ...toLotView(a), endsAt };
-    const control = renderControl(a.id, AuctionStatus.live, view, now);
+    const control = renderControl(a.id, AuctionStatus.live, view, now, this.d.joinUrl());
 
     let posted;
     try {

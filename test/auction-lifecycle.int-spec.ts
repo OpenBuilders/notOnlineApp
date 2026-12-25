@@ -6,7 +6,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import type { Runtime } from '../src/runtime';
 import { testPrisma, truncateAll } from './harness/db';
 import { FakeTelegram } from './harness/fake-telegram';
-import { ADMIN_ID, GROUP, testRuntime } from './harness/runtime';
+import { ADMIN_ID, giveDeposit, GROUP, testRuntime } from './harness/runtime';
 
 const MIN = 60_000;
 const ALICE = 1001;
@@ -55,8 +55,14 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
     return { id: lot.id, controlId: a!.controlMessageId!, endsAt: a!.endsAt! };
   }
 
-  const bid = (u: ReturnType<typeof alice>, lot: { id: number; controlId: number }, expectedCents: number) =>
-    u.pressInGroup(GROUP, lot.controlId, `bid:${lot.id}:${expectedCents}`);
+  /** Every bidder here has a paid deposit; the deposit rules are tested in deposits.int-spec.ts. */
+  let funded: Map<number, Promise<unknown>>;
+  beforeEach(() => (funded = new Map()));
+  const bid = async (u: ReturnType<typeof alice>, lot: { id: number; controlId: number }, expectedCents: number) => {
+    if (!funded.has(u.id)) funded.set(u.id, giveDeposit(rt, u.id));
+    await funded.get(u.id);
+    return u.pressInGroup(GROUP, lot.controlId, `bid:${lot.id}:${expectedCents}`);
+  };
   const lot = (id: number) => prisma.auction.findUniqueOrThrow({ where: { id }, include: { leader: true } });
   const groupEdits = () => tg.calls.filter((c) =>
     c.payload.chat_id === GROUP && (c.method === 'editMessageText' || c.method === 'editMessageCaption'),
@@ -308,7 +314,7 @@ describe('auction lifecycle (integration: bidding, countdown, closing)', () => {
       expect(a.resultMessageId).toEqual(expect.any(Number));
 
       const [winnerDm] = dmsTo(BOB).filter((c) => /You won/.test(c.payload.text));
-      expect(winnerDm.payload.text).toBe('🎉 You won “Leica M3” for <b>$135</b>!\nAn admin will contact you about payment and delivery.');
+      expect(winnerDm.payload.text).toBe('🎉 You won “Leica M3” for <b>$135</b>!\nAn admin will contact you about payment and delivery.\n\nYour 100 ⭐ deposit stays active, so you can keep bidding. You can withdraw it once the sale is completed.');
 
       const summary = dmsTo(ADMIN_ID).at(-1)!.payload.text as string;
       expect(summary).toContain(`🏁 Lot #${l.id} “Leica M3” closed.`);

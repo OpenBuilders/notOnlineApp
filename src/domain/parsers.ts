@@ -69,3 +69,13 @@ export function parseLotId(input: string): Parsed<number> {
   const m = /^#?(\d{1,9})$/.exec(input.trim());
   return m ? ok(Number(m[1])) : fail('Send a lot number, e.g. /cancel 12');
 }
+
+/** Which user an admin means: a Telegram id, a username (with or without @), or a t.me link. */
+export type UserQuery = { telegramId: number } | { username: string };
+
+export function parseUserQuery(input: string): Parsed<UserQuery> {
+  const s = input.trim();
+  if (/^\d{1,15}$/.test(s)) return ok({ telegramId: Number(s) });
+  const m = /^(?:@|(?:https?:\/\/)?(?:www\.)?(?:t|telegram)\.me\/)?([a-z]\w{3,31})(?:[/?].*)?$/i.exec(s);
+  return m ? ok({ username: m[1].toLowerCase() }) : fail('Send a Telegram ID, a @username or a t.me link.');
+}

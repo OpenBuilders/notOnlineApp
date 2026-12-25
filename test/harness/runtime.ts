@@ -1,5 +1,5 @@
 import type { PrismaService } from '../../src/prisma/prisma.service';
-import { buildRuntime } from '../../src/runtime';
+import { buildRuntime, type Runtime } from '../../src/runtime';
 import type { AuctionImageStorage } from '../../src/storage/auction-image-storage';
 import { FakeTelegram, TEST_BOT_INFO } from './fake-telegram';
 
@@ -26,6 +26,8 @@ export function testRuntime(
     botToken: '123:TEST',
     groupChatId: GROUP,
     adminIds: opts.adminIds ?? [ADMIN_ID],
+    depositStars: 100,
+    starsPurchaseUrl: 'https://split.tg/cultofnot',
     logger: silent,
     botConfig: { botInfo: TEST_BOT_INFO, client: { fetch: tg.fetch } },
     now: opts.now,
@@ -34,4 +36,12 @@ export function testRuntime(
   });
   tg.attach(rt.bot);
   return { tg, rt };
+}
+
+/** Gives a user a paid deposit, unless they already have one. */
+export async function giveDeposit(rt: Runtime, telegramId: number) {
+  await rt.users.upsertFromTelegram({ id: telegramId, first_name: `U${telegramId}` });
+  const d = await rt.deposits.getOrCreateOpen(telegramId, 100);
+  if (d.status === 'active') return d;
+  return rt.deposits.transition(d.id, { to: 'active', telegramPaymentChargeId: `charge-${d.id}` }, { actor: 'system', reason: 'test' });
 }

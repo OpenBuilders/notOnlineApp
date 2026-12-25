@@ -1,5 +1,6 @@
 import { Controller, Get, NotFoundException, Param, ParseIntPipe } from '@nestjs/common';
 import { lotDescriptionHtml, stripEmoji } from '../common/html';
+import { countedBid } from '../bidding/roll-back-lead';
 import { toCents } from '../common/money';
 import { nextBidCents } from '../domain/pricing';
 import { AuctionMediaType, AuctionStatus, Prisma } from '../generated/prisma/client';
@@ -104,7 +105,7 @@ export class AuctionsController {
     return rows.map(toDto);
   }
 
-  /** GET /auctions/:id/bids — bid history, newest first. */
+  /** GET /auctions/:id/bids — bid history, newest first, without bids whose Stars were refunded. */
   @Get(':id/bids')
   async bids(@Param('id', ParseIntPipe) id: number): Promise<AuctionBidDto[]> {
     const auction = await this.prisma.auction.findUnique({
@@ -114,7 +115,7 @@ export class AuctionsController {
     if (!auction || auction.status === AuctionStatus.draft) throw new NotFoundException('Auction not found');
 
     const bids = await this.prisma.bid.findMany({
-      where: { auctionId: id },
+      where: { auctionId: id, ...countedBid },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: bidSelect,
     });

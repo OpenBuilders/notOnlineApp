@@ -9,7 +9,9 @@ import { fromDbId } from '../common/telegram-id';
 import { AuctionStatus } from '../generated/prisma/client';
 import type { BotLogger } from '../bot/bot.deps';
 import type { Notifier } from '../bot/notifier';
+import { countedBid } from '../bidding/roll-back-lead';
 import type { PrismaService } from '../prisma/prisma.service';
+import { withDeadlockRetry } from '../prisma/retry';
 import { EMOJI_DIVIDER, EMOJI_LEADER, EMOJI_PRICE, EMOJI_TIMER, leaderName } from '../render/control-message';
 import { EDIT_PRIORITY, EditQueue } from './edit-queue';
 import { lotTitleHtml } from '../common/entities-html';
@@ -57,7 +59,7 @@ export class Closer {
 
     const unannounced = await this.d.prisma.auction.findMany({
       where: {
-        status: AuctionStatus.closed,
+        status: { in: [AuctionStatus.closed, AuctionStatus.sold] },
         resultMessageId: null,
         chatId: { not: null },
         closedAt: { gt: new Date(now.getTime() - ANNOUNCE_RETRY_WINDOW_MS) },
@@ -71,13 +73,17 @@ export class Closer {
 
   private async close(id: number): Promise<boolean> {
     const now = this.now();
-    const closed = await this.d.prisma.$transaction(async (tx) => {
+    const closed = await withDeadlockRetry(() => this.d.prisma.$transaction(async (tx) => {
       const [row] = await tx.$queryRaw<{ status: string; ends_at: Date | null }[]>`
         SELECT status, ends_at FROM auctions WHERE id = ${id} FOR UPDATE`;
       if (!row || row.status !== AuctionStatus.live || !row.ends_at || row.ends_at.getTime() > now.getTime()) return false;
-      await tx.auction.update({ where: { id }, data: { status: AuctionStatus.closed, closedAt: now } });
+      const deposit = await tx.deposit.findUnique({ where: { backingAuctionId: id }, select: { id: true } });
+      // Leaders from before deposits existed have none.
+      await tx.auction.update({ where: { id }, data: { status: AuctionStatus.closed, closedAt: now, winnerDepositId: deposit?.id ?? null } });
+      // The winner can go on bidding with it, but winnerDepositId marks the lot as unfinished until /sold.
+      if (deposit) await tx.deposit.update({ where: { id: deposit.id }, data: { backingAuctionId: null } });
       return true;
-    });
+    }));
     if (!closed) return false;
 
     const a = await this.d.prisma.auction.findUniqueOrThrow({ where: { id }, include: { leader: true } });
@@ -128,16 +134,19 @@ export class Closer {
       if (!winner.hasStartedBot) {
         winnerDm = 'not_started';
       } else {
+        const deposit = a.winnerDepositId ? await prisma.deposit.findFirst({ where: { id: a.winnerDepositId, status: 'active' } }) : null;
         const link = a.controlMessageId ? messageLink(chatId, a.controlMessageId) : null;
         winnerDm = await notifier.dmOne(
           fromDbId(winner.telegramId),
-          `🎉 You won “${title}” for <b>${price}</b>!\nAn admin will contact you about payment and delivery.`,
+          `🎉 You won “${title}” for <b>${price}</b>!\nAn admin will contact you about payment and delivery.` +
+            (deposit ? `\n\nYour ${deposit.amountStars} ⭐ deposit stays active, so you can keep bidding. You can withdraw it once the sale is completed.` : ''),
           link ? { keyboard: new InlineKeyboard().url('View lot', link) } : {},
         );
       }
     }
 
-    await notifier.dm(this.adminTargets(a), await this.adminSummary(a.id, title, price, winnerDm));
+    const soldHint = a.winnerDepositId && a.status === AuctionStatus.closed ? `\n\n💳 When the sale is completed, send <code>/sold ${a.id}</code>. Until then nobody can withdraw their deposit.` : '';
+    await notifier.dm(this.adminTargets(a), (await this.adminSummary(a.id, winner?.id ?? null, title, price, winnerDm)) + soldHint);
   }
 
   /** The lot that comes next in the series: the soonest scheduled one, else the oldest draft. */
@@ -158,13 +167,14 @@ export class Closer {
   }
 
   /** Winner + runner-ups from the immutable bid ledger, for contacting / manual fallback. */
-  private async adminSummary(id: number, title: string, price: string, winnerDm: string | null): Promise<string> {
+  private async adminSummary(id: number, winnerId: number | null, title: string, price: string, winnerDm: string | null): Promise<string> {
     const bids = await this.d.prisma.bid.findMany({
-      where: { auctionId: id },
-      orderBy: { amountUsd: 'desc' },
+      where: { auctionId: id, ...countedBid },
+      orderBy: [{ amountUsd: 'desc' }, { id: 'desc' }],
       include: { user: true },
     });
-    if (!bids.length) return `🏁 Lot #${id} “${title}” closed without bids.`;
+    const winning = bids.find((b) => b.userId === winnerId);
+    if (!winning) return `🏁 Lot #${id} “${title}” closed without bids.`;
     const who = (b: (typeof bids)[number]) => {
       const name = escapeHtml(b.bidderUsername ? `@${b.bidderUsername}` : b.bidderFirstName);
       return `<a href="tg://user?id=${b.user.telegramId}">${name}</a> (id ${b.user.telegramId})`;
@@ -172,12 +182,12 @@ export class Closer {
     const distinctUsers = new Set(bids.map((b) => b.userId)).size;
     const lines = [
       `🏁 Lot #${id} “${title}” closed.`,
-      `${EMOJI_LEADER} Winner: ${who(bids[0])} — <b>${price}</b>`,
+      `${EMOJI_LEADER} Winner: ${who(winning)} — <b>${price}</b>`,
       `🔨 ${bids.length} ${bids.length === 1 ? 'bid' : 'bids'} from ${distinctUsers} ${distinctUsers === 1 ? 'bidder' : 'bidders'}.`,
     ];
     const runnerUps: string[] = [];
-    const seen = new Set([bids[0].userId]);
-    for (const b of bids.slice(1)) {
+    const seen = new Set([winning.userId]);
+    for (const b of bids) {
       if (seen.has(b.userId)) continue;
       seen.add(b.userId);
       runnerUps.push(`${runnerUps.length + 2}. ${who(b)} — ${formatUsd(toCents(b.amountUsd))}`);

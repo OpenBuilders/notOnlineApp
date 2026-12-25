@@ -14,13 +14,16 @@ import { EDIT_PRIORITY } from '../live/edit-queue';
 import { BID_CALLBACK_RE, bidCallbackData, leaderName } from '../render/control-message';
 import type { BotContext } from './bot.context';
 import type { BotDeps } from './bot.deps';
+import { DEPOSIT_ADMIN_COMMANDS, registerDepositAdminHandlers } from './deposit-admin.handlers';
+import { registerDepositHandlers, registerPreCheckout } from './deposit.handlers';
+import { isGroupMember } from './membership';
 import { NEW_AUCTION, newAuctionConversation } from './wizard/new-auction.conversation';
 import { lotTitleHtml } from '../common/entities-html';
 
-const ADMIN_COMMANDS = ['new', 'list', 'cancel', 'publish'];
+const ADMIN_COMMANDS = ['new', 'list', 'cancel', 'publish', 'sold', ...DEPOSIT_ADMIN_COMMANDS];
 
 const STATUS_ICON: Record<AuctionStatus, string> = {
-  draft: '📝', scheduled: '⏰', live: '🟢', closed: '🏁', cancelled: '✖️',
+  draft: '📝', scheduled: '⏰', live: '🟢', closed: '🏁', cancelled: '✖️', sold: '✅',
 };
 
 const ADMIN_HELP = [
@@ -30,6 +33,11 @@ const ADMIN_HELP = [
   '/publish &lt;id&gt; — publish a draft',
   '/cancel &lt;id&gt; — cancel a lot',
   '/cancel — stop the /new wizard',
+  '/sold &lt;lot id&gt; — the sale is completed; deposits can be withdrawn',
+  '/deposits — totals, or /deposits &lt;user&gt; for one user',
+  '/refund &lt;deposit id&gt; — refund an unmatched payment',
+  '/refund_retry &lt;deposit id&gt; — retry a failed refund',
+  '/forfeit &lt;deposit id&gt; — the winner never completed the purchase',
 ].join('\n');
 
 export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
@@ -44,6 +52,18 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
   // created, and they need ctx.conversation.
   bot.use(conversations());
 
+  // Outside private chats (handled below): keep names current, but never let that block the update.
+  bot.on(['message', 'callback_query', 'pre_checkout_query'], async (ctx, next) => {
+    // 777000 is Telegram itself (automatically forwarded channel posts).
+    if (ctx.from && ctx.chat?.type !== 'private' && !ctx.from.is_bot && ctx.from.id !== 777000) {
+      await deps.users
+        .upsertFromTelegram(ctx.from)
+        .catch((err) => deps.logger.warn({ telegramId: ctx.from?.id, err }, 'could not update the user'));
+    }
+    await next();
+  });
+
+  registerPreCheckout(bot, deps);
   registerBidHandler(bot, deps);
   registerRetiredButtons(bot);
   registerJoinLeaveCleanup(bot, deps);
@@ -63,13 +83,9 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
     await next();
   });
 
-  pm.command('start', async (ctx) => {
-    if (isAdmin(ctx)) return ctx.reply(`👋 Hi, admin!\n\n${ADMIN_HELP}`, html);
-    return ctx.reply(
-      '👋 Hi! Auctions run in the group — tap the Bid button under a lot to bid.\n' +
-        'I’ll message you here if someone outbids you or if you win.',
-    );
-  });
+  registerDepositHandlers(pm, deps);
+  // Only admins get here: everyone else is answered by the deposit handlers.
+  pm.command('start', (ctx) => ctx.reply(`👋 Hi, admin!\n\n${ADMIN_HELP}`, html));
 
   // Admin commands are private-only; non-admins get a short refusal.
   pm.filter((ctx) => !isAdmin(ctx)).command(ADMIN_COMMANDS, (ctx) => ctx.reply('This command is only for auction admins.'));
@@ -77,6 +93,7 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
   const admin = pm.filter(isAdmin);
 
   admin.command('help', (ctx) => ctx.reply(ADMIN_HELP, html));
+  registerDepositAdminHandlers(admin, deps);
 
   // Handled BEFORE the conversation middleware, so they also work while the wizard is open.
   admin.command('cancel', async (ctx) => {
@@ -92,7 +109,7 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
     if (!id.ok) return ctx.reply(id.error);
     const lot = await deps.auctions.findById(id.value);
     if (!lot) return ctx.reply(`Lot #${id.value} not found.`);
-    if (lot.status === 'closed' || lot.status === 'cancelled') return ctx.reply(`Lot #${lot.id} is already ${lot.status}.`);
+    if (lot.status === 'closed' || lot.status === 'cancelled' || lot.status === 'sold') return ctx.reply(`Lot #${lot.id} is already ${lot.status}.`);
     const bids = lot.bidCount ? ` with ${lot.bidCount} ${lot.bidCount === 1 ? 'bid' : 'bids'}` : '';
     return ctx.reply(`Cancel lot #${lot.id} “${lotTitleHtml(lot)}” (${lot.status}${bids})?`, {
       ...html,
@@ -138,6 +155,29 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
     return ctx.reply(lot ? `Lot #${lot.id} is ${lot.status}, not a draft.` : `Lot #${id.value} not found.`);
   });
 
+  admin.command('sold', async (ctx) => {
+    const id = parseLotId(ctx.match);
+    if (!id.ok) return ctx.reply('Usage: /sold <lot id> — the sale is completed; deposits can be withdrawn.');
+    const lot = await deps.auctions.markSold(id.value, deps.now());
+    if (!lot) {
+      const a = await deps.auctions.findById(id.value);
+      return ctx.reply(
+        !a ? `Lot #${id.value} not found.`
+        : a.status === AuctionStatus.sold ? `Lot #${a.id} is already sold.`
+        : a.status !== AuctionStatus.closed ? `Lot #${a.id} is ${a.status}. Only a closed lot can be marked as sold.`
+        : `Lot #${a.id} has no winner.`,
+      );
+    }
+    deps.logger.info({ auctionId: lot.id, adminId: ctx.from.id }, 'lot marked as sold');
+    if (lot.winnerDeposit?.status === 'active' && lot.leader) {
+      await deps.notifier.dmOne(
+        fromDbId(lot.leader.telegramId),
+        `The sale of “${lotTitleHtml(lot)}” is completed. If you want your ${lot.winnerDeposit.amountStars} ⭐ deposit back, send /withdraw when no other auction is running.`,
+      );
+    }
+    return ctx.reply(`✅ Lot #${lot.id} is sold. It no longer blocks withdrawals.`);
+  });
+
   admin.command('list', async (ctx) => {
     const lots = await deps.auctions.list(20);
     if (!lots.length) return ctx.reply('No lots yet. Create one with /new.');
@@ -147,7 +187,7 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
       const price = v.bidCount ? formatUsd(v.currentPriceCents) : `from ${formatUsd(v.startPriceCents)}`;
       const extra =
         a.status === 'live' && a.endsAt ? ` · ends in ${formatRemaining(a.endsAt.getTime() - now)}`
-        : a.status === 'closed' && v.leader ? ` · won by ${escapeHtml(leaderName(v.leader))}`
+        : (a.status === 'closed' || a.status === 'sold') && v.leader ? ` · won by ${escapeHtml(leaderName(v.leader))}${a.status === 'closed' && a.winnerDepositId ? ' · not sold yet' : ''}`
         : '';
       return `${STATUS_ICON[a.status]} <b>#${a.id}</b> ${lotTitleHtml(a)} — ${price}${extra}`;
     });
@@ -174,7 +214,8 @@ export function registerHandlers(bot: Bot<BotContext>, deps: BotDeps): void {
   );
 }
 
-const MEMBER_STATUSES = new Set(['member', 'administrator', 'creator']);
+/** Callback answers are limited to 200 characters. */
+const clip = (title: string) => (title.length > 80 ? `${title.slice(0, 79)}…` : title);
 
 /** The Bid button under a lot in the group: `bid:<auctionId>:<expectedCents>`. */
 function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
@@ -184,14 +225,14 @@ function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
     const alert = (text: string) => ctx.answerCallbackQuery({ text, show_alert: true });
 
     try {
-      let memberStatus: string;
+      let member: boolean;
       try {
-        memberStatus = (await ctx.api.getChatMember(deps.groupChatId, ctx.from.id)).status;
+        member = await isGroupMember(ctx.api, deps.groupChatId, ctx.from.id);
       } catch (err) {
         deps.logger.warn({ auctionId, telegramId: ctx.from.id, err }, 'membership check failed');
         return await alert('I couldn’t check your group membership. Please try again.');
       }
-      if (!MEMBER_STATUSES.has(memberStatus)) {
+      if (!member) {
         return await alert('Only members of the auction group can bid. Join the group first.');
       }
 
@@ -208,7 +249,12 @@ function registerBidHandler(bot: Bot<BotContext>, deps: BotDeps) {
           case 'ended':
             return await alert('This auction has ended.');
           case 'not_live':
-            return await alert(r.status === 'cancelled' ? 'This auction was cancelled.' : r.status === 'closed' ? 'This auction has ended.' : 'This auction isn’t open for bids.');
+            return await alert(r.status === 'cancelled' ? 'This auction was cancelled.' : r.status === 'closed' || r.status === 'sold' ? 'This auction has ended.' : 'This auction isn’t open for bids.');
+          case 'no_deposit':
+            // Opens the bot chat at the deposit.
+            return await ctx.answerCallbackQuery({ url: deps.joinUrl() });
+          case 'backing_other':
+            return await alert(`Your deposit is already backing your lead on ${clip(r.backingTitle!)}. Win or get outbid first.`);
           case 'not_found':
             return await alert('This lot no longer exists.');
         }

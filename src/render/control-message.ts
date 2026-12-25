@@ -77,7 +77,7 @@ export function renderCancelledText(v: LotView): string {
   return [...renderHead(v), '✖️ <b>Auction cancelled</b>'].join('\n');
 }
 
-export type ControlStatus = 'draft' | 'scheduled' | 'live' | 'closed' | 'cancelled';
+export type ControlStatus = 'draft' | 'scheduled' | 'live' | 'closed' | 'cancelled' | 'sold';
 
 export interface RenderedControl {
   /** HTML text of the lot message (sent below the photos). */
@@ -87,13 +87,18 @@ export interface RenderedControl {
 }
 
 /**
- * The lot message in the group (below the photos), by status. Only `live` has a Bid button.
+ * The lot message in the group (below the photos), by status. Only `live` has buttons: Bid, and
+ * “Join to bid” (`joinUrl`) for people without a deposit.
  */
-export function renderControl(auctionId: number, status: ControlStatus, v: LotView, now: Date): RenderedControl {
+export function renderControl(auctionId: number, status: ControlStatus, v: LotView, now: Date, joinUrl?: string): RenderedControl {
   switch (status) {
-    case 'live':
-      return { text: renderControlText(v, now), keyboard: renderBidKeyboard(v, bidCallbackData(auctionId, nextPriceCents(v))) };
+    case 'live': {
+      const keyboard = renderBidKeyboard(v, bidCallbackData(auctionId, nextPriceCents(v)));
+      if (joinUrl) keyboard.row().url('Join to bid', joinUrl);
+      return { text: renderControlText(v, now), keyboard };
+    }
     case 'closed':
+    case 'sold':
       return { text: renderClosedText(v) };
     case 'cancelled':
       return { text: renderCancelledText(v) };

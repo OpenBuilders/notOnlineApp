@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { buildRuntime, Runtime } from '../runtime';
 import { SpacesAuctionImageStorage } from '../storage/auction-image-storage';
 
-export const ALLOWED_UPDATES = ['message', 'callback_query', 'my_chat_member'] as const;
+export const ALLOWED_UPDATES = ['message', 'callback_query', 'my_chat_member', 'pre_checkout_query'] as const;
 
 /** Owns the bot runtime and its Telegram connection (long polling or webhook). */
 @Injectable()
@@ -28,6 +28,8 @@ export class BotService implements OnApplicationBootstrap, OnApplicationShutdown
       botToken: cfg.get('BOT_TOKEN', { infer: true }),
       groupChatId: cfg.get('GROUP_CHAT_ID', { infer: true }),
       adminIds: cfg.get('ADMIN_IDS', { infer: true }),
+      depositStars: cfg.get('DEPOSIT_STARS', { infer: true }),
+      starsPurchaseUrl: cfg.get('STARS_PURCHASE_URL', { infer: true }),
       logger: logger.logger,
       botConfig: { client: { apiRoot: cfg.get('TELEGRAM_API_ROOT', { infer: true }) } },
       createImageStorage: (api) =>

@@ -1,4 +1,4 @@
-import { parseDurationMinutes, parseLotId, parseLotText, parsePriceCents, parseStepPct } from './parsers';
+import { parseDurationMinutes, parseLotId, parseLotText, parsePriceCents, parseStepPct, parseUserQuery } from './parsers';
 
 const val = <T>(r: { ok: boolean; value?: T }) => (r.ok ? r.value : 'ERR');
 
@@ -40,4 +40,12 @@ describe('parseDurationMinutes', () => {
 describe('parseLotId', () => {
   it.each([['12', 12], ['#7', 7]])('%s → %d', (s, n) => expect(val(parseLotId(s))).toBe(n));
   it.each(['', 'abc', '-1'])('rejects %s', (s) => expect(val(parseLotId(s))).toBe('ERR'));
+});
+
+describe('parseUserQuery', () => {
+  it('takes a Telegram ID', () => expect(parseUserQuery(' 123456789 ')).toEqual({ ok: true, value: { telegramId: 123456789 } }));
+  it.each(['@Alice', 'alice', 'https://t.me/Alice', 't.me/alice', 'https://t.me/alice/', 'https://t.me/alice?start=x', 'http://telegram.me/alice'])(
+    'reads %s as the username alice', (q) => expect(parseUserQuery(q)).toEqual({ ok: true, value: { username: 'alice' } }),
+  );
+  it.each(['', '@', 'a b', '@al', 'https://example.com/alice', '-100123'])('rejects "%s"', (q) => expect(parseUserQuery(q).ok).toBe(false));
 });

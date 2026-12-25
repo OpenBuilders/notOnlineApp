@@ -14,6 +14,8 @@ enum AuctionStatus {
   live
   closed
   cancelled
+  /// Closed, and an admin confirmed the sale (/sold).
+  sold
 }
 
 /// How this item is rendered by Telegram. Existing rows default to a photo.
@@ -29,6 +31,21 @@ enum ControlMessageFormat {
   caption
 }
 
+/// Allowed transitions live in src/domain/deposit-state.ts; only DepositService changes a status.
+enum DepositStatus {
+  pending
+  active
+  refund_pending
+  refunded
+  refund_failed
+  forfeited
+  expired
+  /// Paid, but there was no pending deposit to credit. An admin refunds it by hand.
+  unmatched
+  /// The Stars were taken back outside the bot (App Store / Google Play refund).
+  revoked
+}
+
 model User {
   id            Int      @id @default(autoincrement()) @db.UnsignedInt
   telegramId    BigInt   @unique(map: "uq_users_telegram_id") @map("telegram_id")
@@ -41,7 +58,12 @@ model User {
   ledAuctions     Auction[] @relation("AuctionLeader")
   createdAuctions Auction[] @relation("AuctionCreator")
   bids            Bid[]
+  deposits        Deposit[]
 
+  /// GENERATED ALWAYS AS (LOWER(username)) STORED: never write it. For case-insensitive admin lookups.
+  usernameLower String? @map("username_lower") @db.VarChar(32)
+
+  @@index([usernameLower], map: "ix_users_username_lower")
   @@map("users")
 }
 
@@ -60,6 +82,8 @@ model Auction {
   leaderUserId    Int?    @map("leader_user_id") @db.UnsignedInt
   leader          User?   @relation("AuctionLeader", fields: [leaderUserId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_auctions_leader")
   bidCount        Int     @default(0) @map("bid_count") @db.UnsignedInt
+  /// Goes up when a refunded leader is removed and the price drops back.
+  bidRound        Int     @default(0) @map("bid_round") @db.UnsignedInt
 
   /// Used to compute ends_at when a draft is published.
   durationMinutes Int       @default(1440) @map("duration_minutes") @db.UnsignedInt
@@ -69,6 +93,12 @@ model Auction {
   extensionCount  Int       @default(0) @map("extension_count") @db.UnsignedInt
   publishedAt     DateTime? @map("published_at") @db.DateTime(3)
   closedAt        DateTime? @map("closed_at") @db.DateTime(3)
+
+  /// The deposit the winner bid with. Null for lots without a winner or from before deposits.
+  winnerDepositId String?   @map("winner_deposit_id") @db.Char(36)
+  winnerDeposit   Deposit?  @relation("DepositWon", fields: [winnerDepositId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_auctions_winner_deposit")
+  /// When an admin confirmed the sale (/sold).
+  soldAt          DateTime? @map("sold_at") @db.DateTime(3)
 
   // Group messages
   chatId               BigInt?              @map("chat_id")
@@ -82,11 +112,13 @@ model Auction {
   createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
 
-  images AuctionImage[]
-  bids   Bid[]
+  images         AuctionImage[]
+  bids           Bid[]
+  backingDeposit Deposit?       @relation("DepositBacking")
 
   @@index([status, startsAt], map: "ix_auctions_status_starts_at")
   @@index([status, endsAt], map: "ix_auctions_status_ends_at")
+  @@index([winnerDepositId], map: "ix_auctions_winner_deposit")
   @@map("auctions")
 }
 
@@ -110,16 +142,79 @@ model Bid {
   auction         Auction   @relation(fields: [auctionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_bids_auction")
   userId          Int       @map("user_id") @db.UnsignedInt
   user            User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_bids_user")
+  /// The deposit behind this bid; null on bids from before deposits. If it's revoked, the bid doesn't count.
+  depositId       String?   @map("deposit_id") @db.Char(36)
+  deposit         Deposit?  @relation(fields: [depositId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_bids_deposit")
   /// Snapshot of the bidder's name at bid time (users row may change later).
   bidderUsername  String?   @map("bidder_username") @db.VarChar(32)
   bidderFirstName String    @map("bidder_first_name") @db.VarChar(64)
   amountUsd       Decimal   @map("amount_usd") @db.Decimal(12, 2)
+  round           Int       @default(0) @db.UnsignedInt
   /// Set when this bid triggered anti-sniping: the new ends_at.
   extendedEndsAt  DateTime? @map("extended_ends_at") @db.DateTime(3)
   createdAt       DateTime  @default(now()) @map("created_at") @db.DateTime(3)
 
-  /// DB-level guarantee: one bid (one leader) per price level.
-  @@unique([auctionId, amountUsd], map: "uq_bids_auction_amount")
+  /// DB-level guarantee: one bid (one leader) per price level in a round.
+  @@unique([auctionId, round, amountUsd], map: "uq_bids_auction_round_amount")
   @@index([userId], map: "ix_bids_user")
+  @@index([depositId], map: "ix_bids_deposit")
   @@map("bids")
+}
+
+/// A Telegram Stars deposit that lets a user bid. Belongs to a user, not to an auction.
+model Deposit {
+  /// UUID, also the invoice payload.
+  id          String        @id @db.Char(36)
+  /// The Telegram id (users.telegram_id), unlike other relations, which use users.id.
+  userId      BigInt        @map("user_id")
+  user        User          @relation(fields: [userId], references: [telegramId], onDelete: Restrict, onUpdate: NoAction, map: "fk_deposits_user")
+  /// Snapshot of DEPOSIT_STARS when the deposit was created.
+  amountStars Int           @map("amount_stars")
+  status      DepositStatus @default(pending)
+
+  /// The live auction this user currently leads. Unique: an auction has one leader.
+  backingAuctionId Int?     @unique(map: "uq_deposits_backing_auction") @map("backing_auction_id") @db.UnsignedInt
+  backingAuction   Auction? @relation("DepositBacking", fields: [backingAuctionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_deposits_backing_auction")
+
+  /// Needed for refundStarPayment.
+  telegramPaymentChargeId String? @unique(map: "uq_deposits_telegram_charge") @map("telegram_payment_charge_id") @db.VarChar(255)
+  providerPaymentChargeId String? @map("provider_payment_charge_id") @db.VarChar(255)
+
+  refundAttempts Int       @default(0) @map("refund_attempts") @db.UnsignedInt
+  /// When the refund worker tries again; null = now.
+  nextRefundAt   DateTime? @map("next_refund_at") @db.DateTime(3)
+  refundError    String?   @map("refund_error") @db.Text
+
+  paidAt     DateTime? @map("paid_at") @db.DateTime(3)
+  refundedAt DateTime? @map("refunded_at") @db.DateTime(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+
+  /// GENERATED: user_id while pending/active, else NULL: never write it. Max one open deposit per user.
+  activeKey BigInt? @unique(map: "uq_deposits_active_key") @map("active_key")
+
+  wonAuctions Auction[]      @relation("DepositWon")
+  events      DepositEvent[]
+  bids        Bid[]
+
+  @@index([userId], map: "ix_deposits_user")
+  @@index([status, createdAt], map: "ix_deposits_status_created_at")
+  @@map("deposits")
+}
+
+/// Audit log: one row per status change, written in the same transaction.
+model DepositEvent {
+  id         BigInt         @id @default(autoincrement()) @db.UnsignedBigInt
+  depositId  String         @map("deposit_id") @db.Char(36)
+  deposit    Deposit        @relation(fields: [depositId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_deposit_events_deposit")
+  /// Null for the event that created the deposit.
+  fromStatus DepositStatus? @map("from_status")
+  toStatus   DepositStatus  @map("to_status")
+  reason     String         @db.VarChar(255)
+  /// `system`, `user:<telegram id>` or `admin:<telegram id>`.
+  actor      String         @db.VarChar(32)
+  createdAt  DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+
+  @@index([depositId], map: "ix_deposit_events_deposit")
+  @@map("deposit_events")
 }

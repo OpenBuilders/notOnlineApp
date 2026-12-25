@@ -31,6 +31,11 @@ export const envSchema = z
     /** Optional: a self-hosted Bot API server (or a local fake for smoke tests). */
     TELEGRAM_API_ROOT: z.url().optional().or(z.literal('').transform(() => undefined)),
 
+    /** Price of a new bidding deposit in Telegram Stars. */
+    DEPOSIT_STARS: z.coerce.number().int().positive(),
+    /** Where users can buy Stars. */
+    STARS_PURCHASE_URL: z.url().default('https://split.tg/cultofnot'),
+
     SPACES_ACCESS_KEY_ID: z.string().min(1),
     SPACES_SECRET_ACCESS_KEY: z.string().min(1),
     SPACES_REGION: z.string().min(1),

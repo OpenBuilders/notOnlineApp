@@ -13,6 +13,8 @@ import { ADMIN_ID, GROUP, testRuntime } from './harness/runtime';
 const ADMIN_2 = 333_333;
 const MIN = 60_000;
 
+const JOIN_ROW = [{ text: 'Join to bid', url: 'https://t.me/test_auction_bot?start=join' }];
+
 describe('publishing (integration: MySQL + fake Telegram)', () => {
   let prisma: PrismaService;
   let auctions: AuctionsService;
@@ -61,7 +63,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
       ['<b>Leica M3</b>', '<i>Year:</i> 1957 · <a href="https://example.com/1">details</a>', '', '<tg-emoji emoji-id="5355301713865645841">💰</tg-emoji> Starting price: <b>$100</b>', '<tg-emoji emoji-id="5336839569310523751">👑</tg-emoji> No bids yet',
         '<tg-emoji emoji-id="5336854395537629179">⏳</tg-emoji> Ends in <b>1d</b>'].join('\n'),
     );
-    expect(post.reply_markup.inline_keyboard).toEqual([[{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }]]);
+    expect(post.reply_markup.inline_keyboard).toEqual([[{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }], JOIN_ROW]);
 
     const live = await prisma.auction.findUniqueOrThrow({ where: { id: lot.id } });
     expect(live).toMatchObject({ status: 'live', chatId: BigInt(GROUP), extensionCount: 0 });
@@ -91,7 +93,7 @@ describe('publishing (integration: MySQL + fake Telegram)', () => {
       photo: 'ph-1',
       parse_mode: 'HTML',
       caption: expect.stringContaining('Starting price: <b>$100</b>'),
-      reply_markup: { inline_keyboard: [[{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }]] },
+      reply_markup: { inline_keyboard: [[{ text: 'Bid $105', callback_data: `bid:${lot.id}:10500` }], JOIN_ROW] },
     });
   });
 

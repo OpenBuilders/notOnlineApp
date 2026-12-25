@@ -32,6 +32,12 @@ export class UsersService {
     }
   }
 
+  /** By Telegram id or lower-case username. A username can match several users if some rows are stale. */
+  find(q: { telegramId: number } | { username: string }) {
+    const where = 'username' in q ? { usernameLower: q.username } : { telegramId: BigInt(q.telegramId) };
+    return this.prisma.user.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 10 });
+  }
+
   setHasStartedBot(telegramId: number, value: boolean) {
     return this.prisma.user.updateMany({ where: { telegramId: BigInt(telegramId) }, data: { hasStartedBot: value } });
   }

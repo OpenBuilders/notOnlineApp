@@ -1,6 +1,7 @@
 import { fromCents, toCents } from '../common/money';
 import { AuctionStatus, Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { withDeadlockRetry } from '../prisma/retry';
 import type { LotView } from '../render/control-message';
 import {
   AuctionImageUploadError,
@@ -111,6 +112,13 @@ export class AuctionsService {
     return (await this.prisma.auction.count({ where: { status: AuctionStatus.live }, take: 1 })) > 0;
   }
 
+  /** Live lots (ending soonest first), then scheduled ones. */
+  async liveAndUpcoming() {
+    const live = await this.prisma.auction.findMany({ where: { status: AuctionStatus.live }, orderBy: { endsAt: 'asc' }, take: 10 });
+    const upcoming = await this.prisma.auction.findMany({ where: { status: AuctionStatus.scheduled }, orderBy: { startsAt: 'asc' }, take: 10 });
+    return [...live, ...upcoming];
+  }
+
   findById(id: number) {
     return this.prisma.auction.findUnique({ where: { id }, include: withLeader });
   }
@@ -124,16 +132,34 @@ export class AuctionsService {
     return r.count === 1;
   }
 
+  /** closed → sold: the auction is finished, so it no longer blocks withdrawals. Null if it isn't a closed lot with a winner. */
+  async markSold(id: number, now = new Date()) {
+    const r = await this.prisma.auction.updateMany({
+      where: { id, status: AuctionStatus.closed, leaderUserId: { not: null } },
+      data: { status: AuctionStatus.sold, soldAt: now },
+    });
+    if (r.count !== 1) return null;
+    return this.prisma.auction.findUniqueOrThrow({ where: { id }, include: { ...withLeader, winnerDeposit: true } });
+  }
+
   async cancel(id: number, now = new Date()): Promise<CancelResult> {
     const a = await this.findById(id);
     if (!a) return { ok: false, reason: 'not_found' };
     if (!CANCELLABLE.includes(a.status)) return { ok: false, reason: 'not_cancellable', status: a.status };
     // Conditional update: loses cleanly if the closer/publisher changed the status meanwhile.
-    const r = await this.prisma.auction.updateMany({
-      where: { id, status: a.status },
-      data: { status: AuctionStatus.cancelled, closedAt: now },
-    });
-    if (r.count !== 1) return this.cancel(id, now);
+    // The leader's deposit is released with it, so they can bid elsewhere or withdraw.
+    const cancelled = await withDeadlockRetry(() =>
+      this.prisma.$transaction(async (tx) => {
+        const r = await tx.auction.updateMany({
+          where: { id, status: a.status },
+          data: { status: AuctionStatus.cancelled, closedAt: now },
+        });
+        if (r.count !== 1) return false;
+        await tx.deposit.updateMany({ where: { backingAuctionId: id }, data: { backingAuctionId: null } });
+        return true;
+      }),
+    );
+    if (!cancelled) return this.cancel(id, now);
     return { ok: true, previousStatus: a.status, auction: a };
   }
 }
